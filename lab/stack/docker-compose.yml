@@ -10,15 +10,16 @@ services:
     environment:
       VTA_HOST: "${VTA_HOST}"
       MEDIATOR_HOST: "${MEDIATOR_HOST}"
+      VTC_HOST: "${VTC_HOST:-vtc.hcplab.test}"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./${FRONT_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
       - front-data:/data
     ports:
       - "127.0.0.1:${FRONT_PORT:-8443}:443"
     networks:
       lab:
         ipv4_address: ${FRONT_IP:-11.77.0.2}
-        aliases: ["${VTA_HOST}", "${MEDIATOR_HOST}"]
+        aliases: ["${VTA_HOST}", "${MEDIATOR_HOST}", "${VTC_HOST_ALIAS:-${MEDIATOR_HOST}}"]
   redis:
     image: ${REDIS_IMAGE}
     command: ["redis-server", "--save", "", "--appendonly", "no"]
@@ -42,10 +43,12 @@ services:
     networks: [lab]
   vta:
     image: ${VTA_IMAGE}
-    entrypoint: ["/bin/sh", "/vta-entrypoint.sh"]
+    entrypoint: ["/bin/sh", "${VTA_ENTRYPOINT:-/vta-entrypoint.sh}"]
     command: []
     env_file: ${ADMIN_ENV}
     environment:
+      # level 2 only (lab/stack.sh --level 2): the lab wrapper appends [crypto] posture to the generated config; unset = level 1, unchanged
+      LAB_CRYPTO_POSTURE: "${LAB_CRYPTO_POSTURE:-}"
       VTA_ALLOW_PRIVATE_ENDPOINTS: "1"
       VTA_PORT: "8100"
       # the 0.100.0 image refuses a plaintext seed unless told this is development (the starter entrypoint predates it)
@@ -59,6 +62,27 @@ services:
     volumes:
       - vta-data:/var/lib/vta
       - ${STARTER}/vta-entrypoint.sh:/vta-entrypoint.sh:ro
+      - ./vta-l2-entrypoint.sh:/lab-vta-l2-entrypoint.sh:ro
+      - ${LAB_DIR}/ca:/lab-ca:ro
+    networks: [lab]
+  # Level 2 only (profile l2; lab/stack.sh --level 2): a VTC built from VTI main, set up as a NEW level-2 community (vtc setup
+  # defaults to key assurance level 2). Phase 2 of its setup waits for the setup key's grant at the VTA, which stack.sh writes.
+  vtc:
+    profiles: ["l2"]
+    image: ${VTC_IMAGE:-vtc:l2}
+    entrypoint: ["/bin/sh", "/lab-vtc-l2-entrypoint.sh"]
+    command: []
+    environment:
+      VTC_BASE_URL: "https://${VTC_HOST:-vtc.hcplab.test}"
+      VTA_DID: "${VTA_DID:-}"
+      MEDIATOR_DID: "${MEDIATOR_DID}"
+      VTC_KEY_ASSURANCE: "${VTC_KEY_ASSURANCE:-2}"
+      VTC_CONTEXT: "${VTC_CONTEXT:-vtc}"
+      SSL_CERT_FILE: /lab-ca/root.crt
+      VTA_ALLOW_PRIVATE_ENDPOINTS: "1"
+    volumes:
+      - vtc-data:/var/lib/vtc
+      - ./vtc-l2-entrypoint.sh:/lab-vtc-l2-entrypoint.sh:ro
       - ${LAB_DIR}/ca:/lab-ca:ro
     networks: [lab]
 networks:
@@ -73,3 +97,5 @@ volumes:
   front-data:
   mediator-data:
   vta-data:
+  vtc-data:
+  pnm-home:

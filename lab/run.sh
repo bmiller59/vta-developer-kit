@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run the whole lab: fresh real stack (the starter's VTA and mediator images), the driver's cases, the Rust e2e reference,
-# RESULTS.md, then tear everything down. Local only. Usage: lab/run.sh [--keep-stack] [--skip-rust]
+# RESULTS.md, then tear everything down. Local only. Usage: lab/run.sh [--level 1|2] [--keep-stack] [--skip-rust]
+# --level 1 (default): the starter's pinned images, as before; writes RESULTS.md. --level 2: VTA, VTC built from VTI main
+# (vta:l2-<ref8>, vtc:l2-<ref8>), a hybrid-posture VTA and a NEW level-2 VTC; writes RESULTS-level2.md (the Rust reference is skipped).
 set -uo pipefail
 umask 002
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,7 +43,13 @@ const rc=process.argv[1]; const m=log.match(/test result: .*/g)||[]; const tests
 const st= rc==="skipped"?"not-run": (rc==="0" && /\b0 failed/.test(m.join(" ")) && /[1-9]\d* passed/.test(m.join(" ")))?"pass":"fail";
 r.push({id:"7",title:"Rust vta-hcp-client e2e (hcp_e2e, VTI hcp-14): TSP and DIDComm, hold, approve, query, revoke notice, persistent, restart",status:st,detail: st==="not-run"?"not run: skipped (--skip-rust), or no hcp-14 worktree. It is a long cargo build of vta-mcp; the shared heavy-run queue can hold it for a long time. Run lab/run.sh without --skip-rust when the queue is free.":`cargo rc=${rc}; ${tests}; ${m.join(" ")}. It runs the VTI repo test with its embedded MockVta and mediator, so it is the reference for the Rust client, not a run against this lab stack.`,seconds:0});
 fs.writeFileSync(p,JSON.stringify(r,null,2));' "$rc"
+if [ "$LEVEL" = 2 ]; then
+node -e 'const i=(n)=>require("child_process").execSync("docker image inspect "+n+" --format {{.Id}}").toString().trim().slice(0,19);
+const r=process.env.L2_REF8||"1a3bad5f";
+require("fs").writeFileSync(process.env.LAB_DIR+"/meta.json",JSON.stringify({when:new Date().toISOString(),stack:"LEVEL 2: vta:l2-"+r+" "+i("vta:l2-"+r)+" and vtc:l2-"+r+" "+i("vtc:l2-"+r)+" built locally from VTI origin/main (not the starter pins; unpublished), mediator:0.57.0-f00e34d5 "+i("mediator:0.57.0-f00e34d5")+"; VTA with [crypto] posture = hybrid; a new level-2 VTC; names vta/mediator/vtc.hcplab.test behind a Caddy front with its own CA",note:"One Linux host, one run, a stand-in wallet (the VTA admin did:key and HCP management client), cases unchanged from the level-1 lab (task versions not updated). No phone."}))'
+else
 node -e 'const i=(n)=>require("child_process").execSync("docker image inspect "+n+" --format {{.Id}}").toString().trim().slice(0,19);
 require("fs").writeFileSync(process.env.LAB_DIR+"/meta.json",JSON.stringify({when:new Date().toISOString(),stack:"vta:0.100.0-0faeda7d "+i("vta:0.100.0-0faeda7d")+", mediator:0.57.0-f00e34d5 "+i("mediator:0.57.0-f00e34d5")+", the starter pins (images consumed, not built); names vta.hcplab.test and mediator.hcplab.test behind a Caddy front with its own CA; DIDComm through the real mediator",note:"One Linux host, one run, a stand-in wallet (the VTA admin did:key and HCP management client). No phone."}))'
-node "$HERE/node/render.mjs" "$LAB_DIR/results.json" "$HERE/RESULTS.md" "$LAB_DIR/meta.json" 
-echo "== wrote $HERE/RESULTS.md"
+fi
+node "$HERE/node/render.mjs" "$LAB_DIR/results.json" "$OUT_MD" "$LAB_DIR/meta.json"
+echo "== wrote $OUT_MD"
