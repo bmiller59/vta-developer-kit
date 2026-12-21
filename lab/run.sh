@@ -7,9 +7,12 @@ set -uo pipefail
 umask 002
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIT="$(cd "$HERE/.." && pwd)"
-export LAB_DIR="${LAB_DIR:-/var/tmp/dev-hcplab-$(date +%F)}"
-KEEP=0; RUST=1
-for a in "$@"; do case "$a" in --keep-stack) KEEP=1;; --skip-rust) RUST=0;; esac; done
+KEEP=0; RUST=1; LEVEL=1; prev=""
+for a in "$@"; do case "$a" in --keep-stack) KEEP=1;; --skip-rust) RUST=0;; --level2) LEVEL=2;; esac; [ "$prev" = "--level" ] && LEVEL="$a"; prev="$a"; done
+case "$LEVEL" in 1|2) ;; *) echo "--level takes 1 or 2" >&2; exit 2;; esac
+export LAB_LEVEL="$LEVEL"
+if [ "$LEVEL" = 2 ]; then RUST=0; export LAB_DIR="${LAB_DIR:-/var/tmp/dev-hcplab-l2-$(date +%F)}"; OUT_MD="$HERE/RESULTS-level2.md"
+else export LAB_DIR="${LAB_DIR:-/var/tmp/dev-hcplab-$(date +%F)}"; OUT_MD="$HERE/RESULTS.md"; fi
 mkdir -p "$LAB_DIR/tmp"; [ -f "$LAB_DIR/.keep-until" ] || printf '%s\nhcp kit lab run\ndev\n' "$(date -d '+2 days' +%F)" > "$LAB_DIR/.keep-until"
 export TMPDIR="$LAB_DIR/tmp"
 VTI_HCP14="${VTI_HCP14:-/srv/dev/code/tessero/verifiable-trust-infrastructure-worktrees/hcp-14}"

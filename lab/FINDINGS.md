@@ -69,3 +69,37 @@ no port. The driver therefore remaps `*.hcplab.test:443` to `127.0.0.1:18443` in
 **F-L7. No clock hook for persistent renewal.** The VTA image has no clock override; `[hcp]` has `renewal_horizon_days`
 (whole days) and `election_window_secs` only. The 24-hour token life cannot be waited out or shortened, so renewal is not
 run (case 5b).
+
+## Level 2 (2026-12-21; stack and results in RESULTS-level2.md)
+
+**F-L2-1. No tagged image carries a level-2 VTC; both were built from VTI main `1a3bad5f2`.** The starter pins (vta 0.100.0, vtc 0.47.0, ref
+`0faeda7d`) have no `vtc setup --key-assurance`, no `pnm did-mgmt dids upgrade` and no `vtc-key-roles`. Built here as `vta:l2-1a3bad5f`
+(57 min cold, 18g builder, one cargo job) and `vtc:l2-1a3bad5f` (47 min), plus `pnm` 0.89.0 (31 min). The starter's own build recipe works unchanged on main
+except for the Rust base (`1.100.1`, set in the starter's `docker/vtc.Dockerfile` as `RUST_VERSION=1.100.0`, which still compiled the VTC). The starter's pins and tags were not touched.
+
+**F-L2-2. `vta setup` writes an empty `[crypto]` table, so appending a second `[crypto]` fails.** The key is `[crypto] posture = "hybrid"`
+(vti-common `CryptoPolicyConfig`; docs/02-vta/did-webvh-update.md). The lab wrapper (`lab/stack/vta-l2-entrypoint.sh`) puts the line under the existing table. With it
+set at first boot the VTA runs and its own level-1 DID stays as it was (no ML-KEM key appears): the setting applies to what is created or updated afterwards.
+
+**F-L2-3. A level-2 VTC on a level-1 VTA: it works; what Glenn may have seen is start-up order and ACL.** Nothing blocked setup or running. Observed, each recoverable:
+(a) phase 2 fails on its first try until the setup key is granted ("could not confirm that this VTA serves vta/dids/attest/0.1 (trust-task-discovery: forbidden:
+DID not in ACL ...)"), the lab retries after the grant; (b) the level-2 grant must be the super-admin form (`pnm acl create --role admin --expires 1h --handoff`, no `--contexts`);
+(c) at every VTC start `vta_link_unreachable` and `status_list_publication_failed` ("VTC messaging is not running yet") are logged as `security_alert`, then `vta_link_recovered` about 5 s later;
+(d) docs say "The VTC does not support a level-2 VTA yet", but F-L2-4 shows it linking after the VTA was raised. No refusal of a level-1 VTA was seen. Not seen is not tested: no credential or invitation was issued.
+
+**F-L2-4. Raising the VTA's own DID with pnm: it publishes, but the VTA drops off the mediator until the mediator restarts, and pnm does not return.** `pnm did-mgmt dids upgrade
+--did <vta-did> --yes --approve` wrote log entry 2 (`keyAssurance` 2, new keys) and the VTA ended its mediator session as designed ("own keys were replaced"). The reconnect then failed
+every minute with a 403 from the mediator 0.57.0: "authcrypt requires the public key of sender ...#<new key-agreement key>", so the mediator holds the old document. The VTA's REST side stayed
+healthy. `docker restart` of the mediator fixed it at once, and the level-2 VTC's TSP request then reached the VTA (200). The pnm run (inside `timeout 150`) never printed its result, so its step-up
+answer path did not complete over the dropped session (exit 143 from the timeout). Also: the apply needs a tty for the "Publish?" prompt (`docker run -t`), a dry run is "answer no"
+and there is no flag for it, and `dids posture --did <own did> hybrid` is refused with `vta/dids:ownIdentityPostureUnsupported` (use `[crypto] posture`). Mediator 0.57.0 predates the 0.64 hybrid-envelope work; whether a newer mediator avoids the stale-document 403 was not tested.
+
+**F-L2-5. The first admin of a VTA is its HCP management client; setting up the lab with pnm makes it ambiguous.** pnm's own did:key had to be the first admin, so the wallet
+was the second and every HCP case failed with `managementClientNotConfigured` ("reason": "ambiguous"; first run, kept in the notes). `pnm hcp management-client set <wallet did>`
+fixes it and is now in `lab/stack.sh` for level 2. Level 1 is unchanged.
+
+**F-L2-6. The existing cases pass unchanged against main's VTA with `posture = "hybrid"` and a level-2 VTC beside it** (15 pass, 5 not run; the same as level 1). The claim 0.2 / prove 0.3 /
+grant 0.3 refusals expected for a level-2 service do not apply to these cases: they are exchanges of the OIDC provider's `vti-oob-server`, not of the VTA's `hcp/*` tasks. They belong in a provider lab.
+
+**F-L2-7. Mediator.** Main's `Cargo.lock` has `affinidi-messaging-mediator` 0.68.0 as a library; the standalone mediator image stayed `0.57.0-f00e34d5` and nothing in these runs required more.
+The only mediator-side problem seen is F-L2-4's stale DID document.

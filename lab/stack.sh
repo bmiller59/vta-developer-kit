@@ -69,6 +69,8 @@ case "$cmd" in
       export VTA_DID="$(node -p "JSON.parse(require('fs').readFileSync('$LAB_DIR/$VTA_HOST.did.jsonl','utf8').trim().split('\n')[0]).state.id")"; echo "$VTA_DID" > "$LAB_DIR/vta.did"
       pnmx setup continue lab-l2 --vta-did "$VTA_DID" > "$LAB_DIR/pnm-setup2.out" 2>&1 || { cat "$LAB_DIR/pnm-setup2.out" >&2; echo "pnm setup continue failed" >&2; exit 1; }
       pnmx acl create --did "$WALLET_DID" --role admin --label lab-wallet > "$LAB_DIR/pnm-acl-wallet.out" 2>&1 || { cat "$LAB_DIR/pnm-acl-wallet.out" >&2; echo "wallet ACL failed" >&2; exit 1; }
+      # the first admin (pnm's) would be the HCP management client; the cases expect the stand-in wallet to be it (FINDINGS F-L2-5)
+      pnmx hcp management-client set "$WALLET_DID" > "$LAB_DIR/pnm-mgmt-client.out" 2>&1 || { cat "$LAB_DIR/pnm-mgmt-client.out" >&2; echo "management-client set failed" >&2; exit 1; }
       pnmx contexts create --id "${VTC_CONTEXT:-vtc}" --name VTC > "$LAB_DIR/pnm-context.out" 2>&1 || { cat "$LAB_DIR/pnm-context.out" >&2; echo "context create failed" >&2; exit 1; }
       export VTC_CONTEXT="${VTC_CONTEXT:-vtc}"
       "${DC[@]}" up -d vtc
