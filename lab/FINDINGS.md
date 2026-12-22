@@ -74,8 +74,7 @@ run (case 5b).
 
 **F-L2-1. No tagged image carries a level-2 VTC; both were built from VTI main `1a3bad5f2`.** The starter pins (vta 0.100.0, vtc 0.47.0, ref
 `0faeda7d`) have no `vtc setup --key-assurance`, no `pnm did-mgmt dids upgrade` and no `vtc-key-roles`. Built here as `vta:l2-1a3bad5f`
-(57 min cold, 18g builder, one cargo job) and `vtc:l2-1a3bad5f` (47 min), plus `pnm` 0.89.0 (31 min). The starter's own build recipe works unchanged on main
-except for the Rust base (`1.100.1`, set in the starter's `docker/vtc.Dockerfile` as `RUST_VERSION=1.100.0`, which still compiled the VTC). The starter's pins and tags were not touched.
+(57 min cold, 18g builder, one cargo job) and `vtc:l2-1a3bad5f` (47 min), plus `pnm` 0.89.0 (31 min). The starter's build recipe worked on main, with the Rust base set to main's `1.100.1` (the starter's `docker/vtc.Dockerfile` defaults to 1.100.0; used as a copy). The starter's pins and tags were not touched.
 
 **F-L2-2. `vta setup` writes an empty `[crypto]` table, so appending a second `[crypto]` fails.** The key is `[crypto] posture = "hybrid"`
 (vti-common `CryptoPolicyConfig`; docs/02-vta/did-webvh-update.md). The lab wrapper (`lab/stack/vta-l2-entrypoint.sh`) puts the line under the existing table. With it
