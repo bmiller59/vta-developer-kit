@@ -9,13 +9,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export LAB_DIR="${LAB_DIR:-/var/tmp/dev-hcplab-2026-12-20}"
 export STARTER="${STARTER:-/srv/dev/code/openvti/openvti-starter}"
 export LAB_LEVEL="${LAB_LEVEL:-1}"
-L2_REF8="${L2_REF8:-1a3bad5f}"
+L2_REF8="${L2_REF8:-62fbf618}"
 if [ "$LAB_LEVEL" = 2 ]; then
   export VTA_IMAGE="${VTA_IMAGE:-vta:l2-$L2_REF8}" VTC_IMAGE="${VTC_IMAGE:-vtc:l2-$L2_REF8}"
   export LAB_CRYPTO_POSTURE="${LAB_CRYPTO_POSTURE:-hybrid}" VTA_ENTRYPOINT=/lab-vta-l2-entrypoint.sh
   export FRONT_CADDYFILE=Caddyfile.l2 VTC_HOST="${VTC_HOST:-vtc.hcplab.test}"; export VTC_HOST_ALIAS="$VTC_HOST"
-  export PNM_BIN="${PNM_BIN:-/var/tmp/dev-level2-2026-12-21/pnm-out/pnm}"   # pnm built from the same VTI main (cargo crate pnm-cli)
+  export PNM_BIN="${PNM_BIN:-/srv/dev/scratch/2026-12-22-bam-level2-rerun-evidence/pnm-0.90.0-62fbf618}"   # pnm built from the same VTI main (cargo crate pnm-cli)
   export COMPOSE_PROFILES=l2
+  export MEDIATOR_IMAGE="${MEDIATOR_IMAGE:-mediator:l2-$L2_REF8}"   # a current mediator (upstream v0.71.1), built with the same build
 fi
 export VTA_IMAGE="${VTA_IMAGE:-vta:0.100.0-0faeda7d}"
 export MEDIATOR_IMAGE="${MEDIATOR_IMAGE:-mediator:0.57.0-f00e34d5}"
