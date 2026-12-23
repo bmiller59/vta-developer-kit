@@ -12,15 +12,16 @@ import { advertisedSender, unpackTrustTask } from "@openvtc/trust-tasks-tsp";
 import { DIDCOMM_ENVELOPE, TspWire, linkOf } from "@vta-developer-kit/hcp";
 import { NET_POLICY, resolveDid } from "./lab.mjs";
 
-/** The multibase key of verification method `id` (or the first with this prefix) in `doc`. */
+/** The raw key of the verification method `doc` lists for `kind`: ed25519 from `authentication` (the TSP signing key), x25519
+ * from `keyAgreement`. A level-2 VTA document carries two ed25519 methods (attestation first, then authentication), so the
+ * first of a kind is not the signing key (F-L2-8); a did:peer or level-1 document has one of each, and falls back to first-of-kind. */
 function keyOf(doc, kind) {
   const want = kind === "ed25519" ? [0xed, 0x01] : [0xec, 0x01];
-  for (const vm of doc.verificationMethod ?? []) {
-    const mb = vm.publicKeyMultibase;
-    if (typeof mb !== "string" || mb[0] !== "z") continue;
-    const raw = base58.decode(mb.slice(1));
-    if (raw[0] === want[0] && raw[1] === want[1]) return raw.slice(2);
-  }
+  const rel = kind === "ed25519" ? "authentication" : "keyAgreement";
+  const raw = (vm) => { const mb = vm?.publicKeyMultibase; if (typeof mb !== "string" || mb[0] !== "z") return undefined; const r = base58.decode(mb.slice(1)); return r[0] === want[0] && r[1] === want[1] ? r.slice(2) : undefined; };
+  const byId = new Map((doc.verificationMethod ?? []).map((vm) => [vm.id, vm]));
+  for (const ref of doc[rel] ?? []) { const k = raw(typeof ref === "string" ? byId.get(ref) ?? byId.get(`${doc.id}${ref}`) : ref); if (k) return k; }
+  for (const vm of doc.verificationMethod ?? []) { const k = raw(vm); if (k) return k; }
   throw new Error(`no ${kind} key in ${doc.id}`);
 }
 export async function tspEndpoint(did) {

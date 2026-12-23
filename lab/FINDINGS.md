@@ -116,6 +116,9 @@ point); there is still no dry-run flag. F-L2-2 (empty `[crypto]` table) is uncha
 **F-L2-7 update. A current mediator.** The mediator image is now built from upstream tag v0.71.1 (VTI's own Cargo.lock has the 0.71.x test mediator since #3475; the starter pin is 0.57.0).
 Its build is heavy: 4 cargo jobs were OOM-killed at an 18 GB cap (1 job: 20 min). The starter's entrypoint works unchanged with it. Level-2 cases: no difference from 0.57.0 except the 403 above.
 
-**F-L2-8. After the VTA's own DID is raised to level 2, the kit's TSP one-scan case (2c-tsp) fails.** "mediator-transport: timeout waiting for response", with and without `posture hybrid`; 2c-didcomm and
-the other cases pass, and VTA to VTC TSP and pnm TSP/DIDComm/REST work. The VTA logs "push could not be confirmed on any transport the recipient offers" for the did:peer. Not root-caused; not tried with mediator 0.57.0.
-Suspect the VTA key used for the TSP relationship with a did:peer after the raise (retired or moved to the `messaging` role) or the kit's TSP client choosing it. Next step: run 2c-tsp with debug logs at both ends.
+**F-L2-8. After the VTA's own DID is raised to level 2, the kit's TSP one-scan case (2c-tsp) failed: a lab bug, fixed (2026-12-23).** The stand-in site's `keyOf` (lab/node/site.mjs) took the *first* ed25519
+verification method of the VTA's document as its TSP signing key. A level-1 document has one; the level-2 document (raise to 2, `previousKeys: keep`) has the attestation key first and the `authentication` key second
+(the retired keys are gone from the document), so the site checked the VTA's TSP frames against the attestation key, could not read the VTA's fetch, and the VTA's fetch timed out at 30 s
+("a site's grant request was not fetched ... no answer within 30s"; the site's side showed "mediator-transport: timeout waiting for response"). The VTA's "push could not be confirmed on any transport the recipient offers"
+for the did:peer was a different, ordinary push (the 2c-didcomm grant, last_via=didcomm) timing out its receipt window and is not the cause. Not a VTI bug: VTI signs TSP with the document's authentication key and keeps no stale key.
+Fix: `keyOf` takes ed25519 from `authentication` and x25519 from `keyAgreement`, first-of-kind as the fallback. After it, 2c-tsp and Q1-Q3 pass on the same raised stack. Not separately re-run with `posture hybrid`; the same code path.
