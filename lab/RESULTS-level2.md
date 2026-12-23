@@ -57,3 +57,24 @@ VTA probably serves it but the case was not changed or run.
 
 Not run: issuing a credential or invitation through the VTC at level 2 (needs a claimed VTC admin), a second VTC set up against the
 level-2 VTA, a mediator newer than 0.57.0, phone checks.
+
+## Re-run on VTI main 62fbf618 with a current mediator (2026-12-22/23)
+
+Stack: vta:l2-62fbf618 (vta-service 0.111.0), vtc:l2-62fbf618 (vtc-service 0.58.0), pnm 0.90.0, all from VTI `origin/main` `62fbf618c825c7021ec242962bd5ce3db45c80c9`, and
+mediator:l2-62fbf618 built from upstream affinidi-messaging-mediator v0.71.1 (`f4bb0d9230e9ba2505a081adde81d442b56b669c`). Same one-host lab, same cases (task versions not updated).
+
+**15 pass, 0 fail, 5 not run: the same as the table above, case by case** (2c-tsp, Q1-Q3 pass; 5b, 2b, 2c-v02, 6 not run for the same reasons; the Rust row is skipped at level 2).
+VTC start-up still logs the `vta_link` / `status_list` security alerts for about 5 s, then recovers (FINDINGS F-L2-3 c).
+
+The same cases run after the VTA's own DID was raised to level 2 (fresh stack, `pnm did-mgmt dids upgrade --yes --approve`), with and without `posture hybrid`: everything
+passes except **2c-tsp** ("mediator-transport: timeout waiting for response") and so Q1 to Q3. Not root-caused (see FINDINGS F-L2-8).
+
+pnm checks against this stack (details in FINDINGS F-L2-4 update):
+
+| Check | Result |
+|---|---|
+| `pnm did-mgmt dids upgrade --did <VTA DID> --level 2 --yes --approve` against mediator 0.71.1 | returns in about 2 s, exit 0; no 403; the VTA reconnects at once (the mediator logs `did_refresh: sender key ... is not in the cached DID document; evicting ... and resolving it again`). Not reproduced. |
+| same against mediator 0.57.0-f00e34d5 (control) | 403 "authcrypt requires the public key of sender" for about 5.5 min, then self-heals; pnm waits (bounded, 450 s) and then succeeds. Reproduced, but it is a wait. |
+| `dids posture <VTA DID> hybrid` | before the raise: refused `vta/dids:postureUnsupported` (raise first); after the raise: accepted and applied. Changed. |
+| dry run / TTY | no `--dry-run`; `--yes` skips the one "Publish?" prompt; without a TTY and without `--yes` the preview prints and pnm exits 1 with "not a terminal". |
+| `[crypto]` in the setup output | still an empty `[crypto]` table. Reproduced. |

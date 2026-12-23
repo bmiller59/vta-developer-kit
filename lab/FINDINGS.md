@@ -102,3 +102,20 @@ grant 0.3 refusals expected for a level-2 service do not apply to these cases: t
 
 **F-L2-7. Mediator.** Main's `Cargo.lock` has `affinidi-messaging-mediator` 0.68.0 as a library; the standalone mediator image stayed `0.57.0-f00e34d5` and nothing in these runs required more.
 The only mediator-side problem seen is F-L2-4's stale DID document.
+
+## Level 2, re-run on VTI main 62fbf618 with mediator v0.71.1 (2026-12-22/23)
+
+**F-L2-4 update. The stale DID document 403 is the mediator's, and a current mediator does not show it; pnm was waiting, not hung.** With mediator v0.71.1 (`f4bb0d92`, which has
+`did_refresh.rs`: it re-resolves a sender's DID once when the sender key is absent from the cached document) the raise of the VTA's own DID returns in about 2 s, the VTA reconnects
+at once and delivers the reply it held (#3451). With the old mediator 0.57.0 on the same VTA and pnm images the VTA gets 403 ("authcrypt requires the public key of sender") for about
+5.5 min, then connects by itself; pnm waits on its own mediator session for the held reply (all threads idle) and prints success when it arrives. `await_apply` bounds the wait at
+450 s with a "check pnm health / get-log" message; the first run's "never returned" was a `timeout 150` plus a mediator restart. Nothing to file against pnm. The starter's mediator pin (0.57.0) will still show it.
+`dids posture <own DID> hybrid` is no longer `ownIdentityPostureUnsupported`: refused with `postureUnsupported` before the raise, accepted after it. `--yes` skips the "Publish?" prompt (the only TTY
+point); there is still no dry-run flag. F-L2-2 (empty `[crypto]` table) is unchanged.
+
+**F-L2-7 update. A current mediator.** The mediator image is now built from upstream tag v0.71.1 (VTI's own Cargo.lock has the 0.71.x test mediator since #3475; the starter pin is 0.57.0).
+Its build is heavy: 4 cargo jobs were OOM-killed at an 18 GB cap (1 job: 20 min). The starter's entrypoint works unchanged with it. Level-2 cases: no difference from 0.57.0 except the 403 above.
+
+**F-L2-8. After the VTA's own DID is raised to level 2, the kit's TSP one-scan case (2c-tsp) fails.** "mediator-transport: timeout waiting for response", with and without `posture hybrid`; 2c-didcomm and
+the other cases pass, and VTA to VTC TSP and pnm TSP/DIDComm/REST work. The VTA logs "push could not be confirmed on any transport the recipient offers" for the did:peer. Not root-caused; not tried with mediator 0.57.0.
+Suspect the VTA key used for the TSP relationship with a did:peer after the raise (retired or moved to the `messaging` role) or the kit's TSP client choosing it. Next step: run 2c-tsp with debug logs at both ends.
