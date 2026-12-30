@@ -1,6 +1,7 @@
 """The scan demo against the running service and a fake VTA: connect from a code, with no VTA named."""
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -49,8 +50,13 @@ class ScanDemo(unittest.TestCase):
     def test_answering_no_gives_the_connection_up(self):
         conn = self.scanned("open")
         self.assertFalse(scan_demo.review(self.client, conn, lambda _: "n", self.lines.append))
-        with self.assertRaises(ConnectError):
+        with self.assertRaises(ConnectError) as first:
             self.client.query(conn["id"], scan_demo.PURPOSE)
+        time.sleep(2.5)  # the service's sweep closes the scan's listener; the ended connection reads the same
+        with self.assertRaises(ConnectError) as again:
+            self.client.query(conn["id"], scan_demo.PURPOSE)
+        self.assertEqual((again.exception.code, again.exception.reason),
+                         (first.exception.code, first.exception.reason))
         self.assertEqual(self.rig.state()["writes"], 0)
 
 

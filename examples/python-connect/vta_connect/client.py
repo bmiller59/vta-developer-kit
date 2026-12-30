@@ -181,7 +181,7 @@ class ConnectClient:
         return self.call("waitForScan", {"scan": scan, "timeoutSeconds": timeout_seconds})
 
     def cancel_scan(self, scan: str) -> dict:
-        """Withdraw a code nobody has used. A connection already made is ended with `relinquish`."""
+        """Withdraw a code. A connection already made is ended with `relinquish`."""
         return self.call("cancelScan", {"scan": scan})
 
     # ── Events ──────────────────────────────────────────────────────────────

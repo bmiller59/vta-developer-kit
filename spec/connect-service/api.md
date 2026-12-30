@@ -108,8 +108,9 @@ fetches the request from the code, the person approves once, and the VTA pushes 
 
 Call `waitForScan` again while the state is `waiting` or `unfetched`, or `bound` with the grant `offered`. The connection
 that comes of a scan is **unconfirmed**, like every other: reads are for display only and writes are refused until
-`confirm`. `relinquish` ends it. `cancelScan` withdraws a code that nobody has used; it changes nothing once a request is
-being sent or a connection made. At most 8 codes are open at once (`subject-unavailable` beyond that). A code not yet used
+`confirm`. `relinquish` ends it. `cancelScan` withdraws a code, fetched or not, and changes nothing once a connect scan's
+request is being sent or a connection is made. A person who approves a withdrawn (or ended) open scan leaves a grant at
+their VTA that reaches nobody, until it ends or they revoke it. At most 8 codes are open at once (`subject-unavailable` beyond that). A code not yet used
 does not survive a restart of the service; a granted connection does.
 
 ## What is not here

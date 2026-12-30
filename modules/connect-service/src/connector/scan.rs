@@ -327,19 +327,18 @@ impl Connector {
             return Err(unavailable());
         }
         while scans.len() >= MAX_REMEMBERED {
-            // A granted open scan stays: its offer is what reads the VTA's notices.
+            // A granted open scan stays while its offer is what reads the VTA's notices.
             let oldest = scans
                 .values()
                 .filter(|s| {
                     !s.phase().live()
-                        && !(s.kind == Kind::Open
-                            && matches!(
-                                &*s.phase(),
-                                Phase::Bound {
-                                    connection: Some(_),
-                                    ..
-                                }
-                            ))
+                        && !(matches!(
+                            &*s.phase(),
+                            Phase::Bound {
+                                connection: Some(_),
+                                ..
+                            }
+                        ) && s.offer().is_some())
                 })
                 .min_by_key(|s| s.started_ms)
                 .map(|s| s.id.clone());
@@ -610,6 +609,30 @@ impl Connector {
             .collect();
         for scan in all {
             self.expire(&scan);
+            self.close_spent_offer(&scan).await;
+        }
+    }
+
+    /// Stop listening for an open scan whose connection is over (given up, revoked or expired): nothing more can come.
+    async fn close_spent_offer(&self, scan: &Scan) {
+        let connection = match &*scan.phase() {
+            Phase::Bound {
+                connection: Some(c), ..
+            } => c.clone(),
+            _ => return,
+        };
+        let over = self
+            .metas
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&connection)
+            .is_some_and(|m| m.ended.is_some());
+        if !over {
+            return;
+        }
+        let offer = scan.offer.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(offer) = offer {
+            offer.shutdown().await;
         }
     }
 
@@ -638,7 +661,8 @@ impl Connector {
         }
     }
 
-    /// Withdraw a code. One already answered or granted is a connection, and is ended with `relinquish`.
+    /// Withdraw a code, fetched or not: an approval given after that reaches nobody. One already answered or granted is a
+    /// connection, and is ended with `relinquish`.
     pub(super) async fn cancel_scan(&self, body: &Value) -> Result<Value, HcpError> {
         let scan = self.scan(need(body, "scan")?)?;
         if !matches!(&*scan.phase(), Phase::Answering) {
