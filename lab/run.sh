@@ -43,8 +43,10 @@ else rc=skipped; fi
 if [ -n "${VTA_KIT_BIN:-}" ]; then
   echo "== case 6: the connect service and the Python example"
   OUT="$RESULTS_JSON" "$HERE/python-connect/run.sh" 2>&1 | tee "$LAB_DIR/case6.log"
+  echo "== case 6-scan: the open one scan from Python"
+  OUT="$RESULTS_JSON" "$HERE/python-connect/run-scan.sh" 2>&1 | tee "$LAB_DIR/case6-scan.log"
 else
-  node -e 'const fs=require("fs"),p=process.env.RESULTS_JSON,r=JSON.parse(fs.readFileSync(p));r.push({id:"6",title:"the connect service and the Python example against the real VTA",status:"not-run",detail:"not run: VTA_KIT_BIN is not set (lab/python-connect/run.sh)",seconds:0});fs.writeFileSync(p,JSON.stringify(r,null,2));'
+  node -e 'const fs=require("fs"),p=process.env.RESULTS_JSON,r=JSON.parse(fs.readFileSync(p));r.push({id:"6",title:"the connect service and the Python example against the real VTA",status:"not-run",detail:"not run: VTA_KIT_BIN is not set (lab/python-connect/run.sh)",seconds:0});r.push({id:"6-scan",title:"the open one scan from Python against the real VTA",status:"not-run",detail:"not run: VTA_KIT_BIN is not set (lab/python-connect/run-scan.sh)",seconds:0});fs.writeFileSync(p,JSON.stringify(r,null,2));'
 fi
 
 node -e '

@@ -28,6 +28,18 @@ as the first level-2 run on mediator 0.57.0).
   (bounded, 450 s) for the VTA's reply.
 - Mediator v0.71.1 does not show this: it re-resolves the DID when it sees an unknown sender key. If you can, run v0.71.1.
 
+## Connecting from a code (the connect service)
+
+- **The connect scan cannot complete against any real VTA yet.** It needs the VTA's signed `hcp/grants/vta-answer/0.1`, which
+  no published VTA or wallet sends (the lab's stand-in wallet sends Keyring's older unsigned answer, which the Rust library
+  does not take). It is proven against the fake VTA only; against a real mediator its code opens and can be cancelled.
+- **The open one scan** ran against a real VTA 0.111.0 and mediator 0.57.0 with a stand-in wallet (lab case 6-scan,
+  `lab/python-connect/run-scan.sh`, 2026-12-30), over TSP: the service's `did:peer` offers TSP only. A build from source in
+  debug; `scan_demo.py`'s link was read by the driver, not by a camera.
+- A person who declines an open scan is not heard: it ends `expired` after `--hold-seconds` plus 60.
+- A wrong match number is not told apart from a "no" (both `declined`): the library does not carry the VTA's reason.
+- The demo is a terminal program. It prints the link, and draws the QR code only if the `qrcode` package is installed.
+
 ## Sign-in (OIDC provider in VTI, `vti-oidc-provider`)
 
 - **No logout endpoint.** The provider has no `end_session_endpoint`. RP-initiated logout (OIDC RP-Initiated Logout 1.0) is a
@@ -60,8 +72,9 @@ to level 2, now fixed in the lab). If you write your own client, choose the key 
 ## Never run
 
 - A real phone (camera, the owner check, the election screen). The wallet side was a stand-in.
-- Lab cases 2c-v02 (`fetch-request` 0.2), 2b (known-VTA scan), 5b (token renewal at the horizon), 6 (connect service and
-  Python against a real VTA) and 7 (Rust end to end).
-- The connect service and the Python example against a real VTA (they ran against a fake VTA only).
+- Lab cases 2c-v02 (`fetch-request` 0.2), 2b (known-VTA scan), 5b (token renewal at the horizon) and 7 (Rust end to end)
+  against the lab stack.
+- Against a real VTA, the connect service ran lab cases 6 (a named VTA; TSP and DIDComm) and 6-scan only (2026-12-30).
+  Withdraw, sharing reports, events, a grant's expiry, a rate-limited refusal and a release build were not run there.
 
 Full lists: `lab/RESULTS.md`, `docs/assumptions.md` ("Not run" in each section).
