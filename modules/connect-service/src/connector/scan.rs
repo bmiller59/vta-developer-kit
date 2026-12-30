@@ -7,6 +7,7 @@
 //! each scan has its own client identity and its own sealed grant store, so one never reads another's grants.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -90,6 +91,15 @@ impl Phase {
                     ..
                 }
         )
+    }
+}
+
+/// One of the `MAX_LIVE` places, held while a scan is set up; given back when dropped.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -253,6 +263,7 @@ impl Connector {
         record["vta"] = json!(vta);
         let kept = serde_json::to_vec(&record)
             .is_ok_and(|b| self.records.put(&format!("connect-service:scan:{id}"), &b).is_ok());
+        let _index = self.scan_index_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut ids = self.scan_index();
         if !ids.iter().any(|x| x == id) {
             ids.push(id.to_owned());
@@ -262,9 +273,12 @@ impl Connector {
 
     fn forget_scan(&self, id: &str) {
         self.records.remove(&format!("connect-service:scan:{id}"));
-        let mut ids = self.scan_index();
-        ids.retain(|x| x != id);
-        let _ = self.write_scan_index(&ids);
+        {
+            let _index = self.scan_index_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ids = self.scan_index();
+            ids.retain(|x| x != id);
+            let _ = self.write_scan_index(&ids);
+        }
         if let Some(s) = &self.scan_settings {
             let _ = std::fs::remove_dir_all(s.dir.join(id));
         }
@@ -321,9 +335,10 @@ impl Connector {
     }
 
     /// Room for one more code, forgetting the oldest finished scans.
-    fn make_room(&self) -> Result<(), HcpError> {
+    fn make_room(&self) -> Result<Slot<'_>, HcpError> {
         let mut scans = self.scans.lock().unwrap_or_else(|e| e.into_inner());
-        if scans.values().filter(|s| s.phase().live()).count() >= MAX_LIVE {
+        let live = scans.values().filter(|s| s.phase().live()).count();
+        if live + self.scans_starting.load(Ordering::SeqCst) >= MAX_LIVE {
             return Err(unavailable());
         }
         while scans.len() >= MAX_REMEMBERED {
@@ -345,14 +360,15 @@ impl Connector {
             let Some(id) = oldest else { break };
             scans.remove(&id);
         }
-        Ok(())
+        self.scans_starting.fetch_add(1, Ordering::SeqCst);
+        Ok(Slot(&self.scans_starting))
     }
 
-    fn add_scan(&self, scan: Arc<Scan>) {
-        self.scans
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(scan.id.clone(), scan);
+    /// The scan takes over the place `slot` held, under the one lock, so it is never counted twice or not at all.
+    fn add_scan(&self, scan: Arc<Scan>, slot: Slot<'_>) {
+        let mut scans = self.scans.lock().unwrap_or_else(|e| e.into_inner());
+        scans.insert(scan.id.clone(), scan);
+        drop(slot);
     }
 
     // ── The connect scan ────────────────────────────────────────────────────
@@ -363,7 +379,7 @@ impl Connector {
             .ok_or_else(|| HcpError::new(ErrorCode::NotSupported))?
             .to_owned();
         let (request, lifetime) = scan_request(body)?;
-        self.make_room()?;
+        let slot = self.make_room()?;
         let site = ClientSecrets::mint_site(&mediator).map_err(|e| lib_to_kit(&e))?;
         let scan = ConnectScan::new(
             site.did(),
@@ -387,7 +403,7 @@ impl Connector {
             task: Mutex::default(),
             offer: Mutex::default(),
         });
-        self.add_scan(entry.clone());
+        self.add_scan(entry.clone(), slot);
         let task = tokio::spawn(run_connect(
             self.clone(),
             entry.clone(),
@@ -478,7 +494,7 @@ impl Connector {
             .ok_or_else(|| HcpError::new(ErrorCode::NotSupported))?
             .to_owned();
         let (request, lifetime) = scan_request(body)?;
-        self.make_room()?;
+        let slot = self.make_room()?;
         let site = ClientSecrets::mint_site(&mediator).map_err(|e| lib_to_kit(&e))?;
         let ClientSecrets::Bundle(bundle) = &site else {
             return Err(unavailable());
@@ -521,7 +537,7 @@ impl Connector {
             task: Mutex::default(),
             offer: Mutex::new(Some(offer.clone())),
         });
-        self.add_scan(entry.clone());
+        self.add_scan(entry.clone(), slot);
         let task = tokio::spawn(run_open(self.clone(), entry.clone(), offer, request.label));
         *entry.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         Ok(entry.view())

@@ -5,6 +5,7 @@
 //! scrubbed one, and every error is a fixed message of the interface.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -183,6 +184,10 @@ pub struct Connector {
     events: Arc<EventLog>,
     scan_settings: Option<ScanSettings>,
     scans: Mutex<HashMap<String, Arc<scan::Scan>>>,
+    /// Scans being set up, not yet in `scans`: they count against the limit. Raised only under the `scans` lock.
+    scans_starting: AtomicUsize,
+    /// Held across each read-and-rewrite of the kept scans' index.
+    scan_index_lock: Mutex<()>,
 }
 
 /// A client over a wire given to it (`with_wire`) does not read what the VTA pushes: its host does. Real clients start
@@ -351,6 +356,8 @@ impl Connector {
             events: Arc::default(),
             scan_settings: None,
             scans: Mutex::default(),
+            scans_starting: AtomicUsize::new(0),
+            scan_index_lock: Mutex::default(),
         })
     }
 

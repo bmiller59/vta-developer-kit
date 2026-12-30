@@ -254,3 +254,26 @@ fn the_connect_scans_number_is_the_links_specifications_match_number() {
     let expected = vta_kit_interface::links::match_number(&format!("urn:uuid:{}", part("_id")), &agent);
     assert_eq!(answered["number"], json!(expected));
 }
+
+#[test]
+fn codes_started_at_once_stay_within_the_limit_of_eight() {
+    let rig = Rig::new();
+    let api = Api::new(&rig);
+    let body = json!({ "label": "x", "categories": ["travel_preferences"],
+                       "purposes": ["https://purposes.example/travel-booking"], "actions": ["read"] });
+    let started: Vec<bool> = std::thread::scope(|s| {
+        let calls: Vec<_> = (0..16)
+            .map(|i| {
+                let (api, body) = (&api, &body);
+                let op = if i % 2 == 0 {
+                    "startConnectScan"
+                } else {
+                    "startOpenOffer"
+                };
+                s.spawn(move || api.post(op, body).body.get("scan").is_some())
+            })
+            .collect();
+        calls.into_iter().map(|c| c.join().unwrap()).collect()
+    });
+    assert_eq!(started.iter().filter(|ok| **ok).count(), 8, "{started:?}");
+}
