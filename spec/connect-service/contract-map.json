@@ -4,7 +4,7 @@
  "skipped": [
   {
    "id": "a-wrong-number-reads-as-not-connected",
-   "reason": "A wrong number belongs to the connect scan, which the service does not offer (its target is a VTA the application names). Nothing in the service can end a connection as denied after a number."
+   "reason": "The connect scan is offered, but the service cannot tell a wrong number from a 'no': the Rust library (rev 30c92508) keeps only the refusal's code, not details.reason, so the connection reads declined. To close in vta-hcp-client; no published VTA sends the reason yet (S4-2)."
   },
   {
    "id": "the-provider-s-rate-limit-carries-retryAfter",

@@ -12,6 +12,7 @@ from vta_connect import ConnectClient
 
 SECRET = "test-secret-0123456789-abcdefghij"
 APP = "Test site"
+SCAN_MEDIATOR = "did:web:mediator.example.org"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -56,7 +57,7 @@ class Rig:
         env = dict(os.environ, VTA_KIT_CONNECT_SECRET=SECRET)
         self.service = subprocess.Popen(
             [str(bin_dir() / "vta-kit-connect"), "--app-name", APP, "--listen", "127.0.0.1:0", "--fake-vta",
-             self.vta_url, "--hold-seconds", str(self.hold_seconds), "--state-dir", str(self.state_dir)],
+             self.vta_url, "--scan-mediator", SCAN_MEDIATOR, "--hold-seconds", str(self.hold_seconds), "--state-dir", str(self.state_dir)],
             stdout=subprocess.PIPE, stderr=log, env=env)
         line = _first_line(self.service)
         assert line.startswith("listening on "), line

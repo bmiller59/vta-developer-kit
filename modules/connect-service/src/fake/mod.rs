@@ -13,4 +13,5 @@ pub mod vta;
 mod wire;
 
 pub use http::{get_json, post_json, send_blocking};
+pub(crate) use wire::{FakeDocuments, FakeInbox, pump_offer};
 pub use wire::{HttpWire, RemoteClock, http_wires};

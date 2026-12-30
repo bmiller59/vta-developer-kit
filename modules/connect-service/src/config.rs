@@ -15,6 +15,8 @@ pub enum ConfigError {
     WeakSecret,
     /// The application has no name.
     NoAppName,
+    /// The scan mediator is not a DID, or names a host the host rules refuse.
+    BadScanMediator,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -29,6 +31,7 @@ impl std::fmt::Display for ConfigError {
                 "the caller secret is missing or shorter than {MIN_SECRET_LEN} characters"
             ),
             Self::NoAppName => write!(f, "the application name is empty"),
+            Self::BadScanMediator => write!(f, "the scan mediator is not a DID the host rules allow"),
         }
     }
 }
@@ -58,6 +61,8 @@ pub struct ServiceConfig {
     pub state_dir: PathBuf,
     /// How long a request may wait undecided before it reads as expired.
     pub hold_seconds: u64,
+    /// The service's own mediator (a DID), where the site of a scan is reached. None: scans are `not-supported`.
+    pub scan_mediator: Option<String>,
 }
 
 impl std::fmt::Debug for ServiceConfig {
@@ -68,6 +73,7 @@ impl std::fmt::Debug for ServiceConfig {
             .field("secret", &"<redacted>")
             .field("state_dir", &self.state_dir)
             .field("hold_seconds", &self.hold_seconds)
+            .field("scan_mediator", &self.scan_mediator)
             .finish()
     }
 }
@@ -86,6 +92,7 @@ impl ServiceConfig {
             secret: secret.into(),
             state_dir: state_dir.into(),
             hold_seconds: 300,
+            scan_mediator: None,
         }
     }
 
@@ -97,6 +104,13 @@ impl ServiceConfig {
         }
         if self.app_name.trim().is_empty() {
             return Err(ConfigError::NoAppName);
+        }
+        if self
+            .scan_mediator
+            .as_deref()
+            .is_some_and(|m| !crate::connector::mediator_is_allowed(m))
+        {
+            return Err(ConfigError::BadScanMediator);
         }
         Ok(())
     }

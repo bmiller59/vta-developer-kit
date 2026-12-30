@@ -699,9 +699,22 @@ step 13:** none is named; a language with no native library has no way in withou
   The service offers `requestAccessPersistent` beside the interface, as the TypeScript client does, over the library's
   `request_access_persistent`; a kept grant has no end of its own and its token is renewed by the library. Tested against the
   fake VTA only (its election and renewal are the fake's); not run against a real VTA. **Fallback:** drop the operation.
-- **S13-11 (the target is a VTA the application names).** Neither the connect scan nor one scan is offered, so a "wrong number" cannot
-  arise and `denied` appears only when the VTA refuses a first request. **Fallback:** the connect scan operation on the same
-  routes once a use needs it; the library has `ConnectScan`.
+- **S13-11 (connecting from a code).** The connect scan and the open one scan are offered over the library's `ConnectScan`
+  and `OpenOffer`, with a mediator of the service's own (`--scan-mediator`). A refusal reads `declined`: the library drops
+  the VTA's reason, so a wrong number is not told apart. **Fallback:** map the reason once the library carries it.
+- **S13-14 (assumption: one identity and one grant store for each scan).** The library names kept grants by the VTA alone
+  within a store, so two scans of the same VTA would overwrite each other in one. **Fallback:** a shared store once the
+  library's keys include the client.
+- **S13-15 (assumption: the service's confirm is the one that counts).** The library hands out an open offer's client only
+  after `OpenOffer::confirm`, so the service calls it as the grant arrives; the connection stays unconfirmed by the
+  service's own rule (display only, no writes) until the application's `confirm`. **Fallback:** none needed unless the
+  library comes to tell the VTA anything on confirm.
+- **S13-16 (assumption: how long an open scan waits for a push).** `--hold-seconds` plus 60 after the fetch, then the
+  grant reads `ended`, `expired`. **Fallback:** an end the VTA pushes, if one is specified.
+- **S13-17 (assumption: a kept open-scan connection after a restart).** The offer's listener is not reopened. A revocation
+  is found by the `read-own` asked at start-up and by the next call's refused token; a push after the restart arrives only
+  if the VTA sends it through a mediator the service's client listens at. **Fallback:** reopen a listener for kept scans.
+- **S13-18 (limits).** 8 codes open at once, 200 scans remembered. **Fallback:** settings, once a use needs more.
 - **S13-12 (the module's tests are not in the kit's native CI).** They need the VTI tree (as the Rust sign-in crate's do, S7-1) and
   the `fake-vta` build. The kit CI runs the native tests with `modules/` deleted, and builds and tests the module in a job of its own.
 - **S13-13 (the fake VTA is a test double).** It does not verify the proof on what the service sends, replies unsigned (the library

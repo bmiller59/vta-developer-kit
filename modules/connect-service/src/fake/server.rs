@@ -41,7 +41,7 @@ async fn send(State(v): Vta, axum::Json(doc): axum::Json<Value>) -> Reply {
     if !v.reachable() {
         return down();
     }
-    v.receive_ack(&doc);
+    v.receive(&doc);
     ok(json!({}))
 }
 
@@ -50,10 +50,11 @@ async fn inbound(State(v): Vta, Query(q): Query<HashMap<String, String>>) -> Rep
         return down();
     }
     let wait = q.get("wait").and_then(|w| w.parse::<u64>().ok()).unwrap_or(1).min(5);
+    let to = q.get("to").cloned().unwrap_or_default();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
     loop {
         let pushed = v.pushed.notified();
-        if let Some(doc) = v.take_inbound() {
+        if let Some(doc) = v.take_inbound(&to) {
             return ok(json!({ "document": doc }));
         }
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -79,7 +80,30 @@ async fn decide(State(v): Vta, axum::Json(b): axum::Json<Value>) -> Reply {
     let (Ok(i), Some(d)) = (index(&b), b["decision"].as_str()) else {
         return bad("index and decision");
     };
-    v.decide(i, d).map_or_else(|e| bad(&e), |()| ok(json!({})))
+    if let Err(e) = v.decide(i, d) {
+        return bad(&e);
+    }
+    // A one-scan request is not resubmitted: an approval is pushed to the site.
+    v.push_grant(i).await.map_or_else(|e| bad(&e), |()| ok(json!({})))
+}
+
+/// The wallet says yes to a site's "which VTA?" code: the VTA's signed answer goes to the site. `lie` makes one that
+/// must be ignored: `recipient`, `requestId`, `proof` or `issuer`.
+async fn answer(State(v): Vta, axum::Json(b): axum::Json<Value>) -> Reply {
+    let Some(link) = b["link"].as_str() else {
+        return bad("no link");
+    };
+    v.answer(link, b["lie"].as_str())
+        .await
+        .map_or_else(|e| bad(&e), |()| ok(json!({})))
+}
+
+/// The wallet scans a one-scan code: the VTA fetches the site's request.
+async fn fetch(State(v): Vta, axum::Json(b): axum::Json<Value>) -> Reply {
+    let Some(link) = b["link"].as_str() else {
+        return bad("no link");
+    };
+    v.fetch(link).await.map_or_else(|e| bad(&e), |()| ok(json!({})))
 }
 
 async fn revoke(State(v): Vta, axum::Json(b): axum::Json<Value>) -> Reply {
@@ -149,6 +173,8 @@ pub async fn start(vta: Arc<FakeVta>, addr: SocketAddr) -> std::io::Result<(Sock
         .route("/wire/inbound", get(inbound))
         .route("/clock", get(clock))
         .route("/control/decide", post(decide))
+        .route("/control/answer", post(answer))
+        .route("/control/fetch", post(fetch))
         .route("/control/revoke", post(revoke))
         .route("/control/advance", post(advance))
         .route("/control/failNext", post(fail_next))

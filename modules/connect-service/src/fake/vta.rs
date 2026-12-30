@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
+use vta_hcp_client::connect_scan::read_vta_ask;
+use vta_hcp_client::one_scan::FetchCode;
 use vta_hcp_client::uris::{
-    ENTRIES_CREATE, ENTRIES_GET, ENTRIES_REVISE, ENTRIES_WITHDRAW, GRANTS_READ_OWN, GRANTS_RELINQUISH, QUERY, RENEW,
-    REQUEST, REVOKED, SHARES_REPORT,
+    ENTRIES_CREATE, ENTRIES_GET, ENTRIES_REVISE, ENTRIES_WITHDRAW, FETCH_REQUEST, GRANTS_READ_OWN, GRANTS_RELINQUISH,
+    ISSUED, QUERY, RENEW, REQUEST, REVOKED, SHARES_REPORT, VTA_ANSWER,
 };
 use vta_hcp_client::vta_sdk::trust_task_sign::{HolderKey, sign_in_place_with};
 
@@ -76,6 +78,8 @@ struct Hold {
     grant: Option<usize>,
     /// The person chose to keep it (`approve-persistent`), for a request that asked.
     keep: bool,
+    /// Fetched from a one-scan site: an approval is pushed, not asked for.
+    pushed: bool,
 }
 
 struct Grant {
@@ -116,6 +120,8 @@ struct Inner {
     writes: usize,
     next_ref: u32,
     acked: HashSet<String>,
+    /// The one-scan sites a fetch was sent to.
+    fetched: HashSet<String>,
 }
 
 /// The fake VTA.
@@ -150,6 +156,7 @@ impl FakeVta {
                 writes: 0,
                 next_ref: 4,
                 acked: HashSet::new(),
+                fetched: HashSet::new(),
             }),
             inbound: Mutex::default(),
             pushed: Notify::new(),
@@ -254,11 +261,7 @@ impl FakeVta {
         sign_in_place_with(&mut doc, &self.key)
             .await
             .map_err(|e| e.to_string())?;
-        self.inbound
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(serde_json::to_value(&doc).map_err(|e| e.to_string())?);
-        self.pushed.notify_waiters();
+        self.deliver(serde_json::to_value(&doc).map_err(|e| e.to_string())?);
         Ok(notice_id)
     }
 
@@ -267,9 +270,126 @@ impl FakeVta {
         self.lock().acked.contains(notice_id)
     }
 
-    /// The next document pushed to the client.
-    pub fn take_inbound(&self) -> Option<Value> {
-        self.inbound.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+    /// The next document pushed to `to` (its `recipient`).
+    pub fn take_inbound(&self, to: &str) -> Option<Value> {
+        let mut queue = self.inbound.lock().unwrap_or_else(|e| e.into_inner());
+        let at = queue.iter().position(|d| d["recipient"].as_str() == Some(to))?;
+        queue.remove(at)
+    }
+
+    fn deliver(&self, doc: Value) {
+        self.inbound.lock().unwrap_or_else(|e| e.into_inner()).push_back(doc);
+        self.pushed.notify_waiters();
+    }
+
+    /// A document from this VTA, signed with its key.
+    async fn signed(&self, typ: &str, to: &str, thread: &str, payload: Value) -> Result<Value, String> {
+        let mut doc: trust_tasks_rs::TrustTask<Value> = serde_json::from_value(json!({
+            "id": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
+            "type": typ,
+            "issuer": self.did,
+            "recipient": to,
+            "threadId": thread,
+            "issuedAt": self.at(),
+            "payload": payload,
+        }))
+        .map_err(|e| e.to_string())?;
+        sign_in_place_with(&mut doc, &self.key)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(&doc).map_err(|e| e.to_string())
+    }
+
+    /// Answer a site's `vta-ask` code with the signed `hcp/grants/vta-answer`, or with one a site must ignore.
+    pub async fn answer(&self, link: &str, lie: Option<&str>) -> Result<(), String> {
+        let code = read_vta_ask(link, (self.now_ms() / 1000) as i64).map_err(|e| e.to_string())?;
+        let thread = format!("urn:uuid:{}", uuid::Uuid::new_v4());
+        let id = match lie {
+            Some("requestId") => uuid::Uuid::new_v4().to_string(),
+            _ => code.request_id.clone(),
+        };
+        let mut doc = self
+            .signed(VTA_ANSWER, &code.site_did, &thread, json!({ "requestId": id }))
+            .await?;
+        match lie {
+            // Signed for this VTA, then said to be another's.
+            Some("issuer") => doc["issuer"] = json!(Self::new().did),
+            Some("proof") => doc["issuedAt"] = json!(format_rfc3339(self.now_ms() / 1000 - 1)),
+            _ => {}
+        }
+        self.deliver(doc);
+        Ok(())
+    }
+
+    /// Fetch the request behind a one-scan code, as the VTA does when its person scans it.
+    pub async fn fetch(&self, link: &str) -> Result<(), String> {
+        let code = FetchCode::parse(link).map_err(|e| e.to_string())?;
+        let thread = format!("urn:uuid:{}", uuid::Uuid::new_v4());
+        let doc = self
+            .signed(
+                FETCH_REQUEST,
+                &code.site_did,
+                &thread,
+                json!({ "requestId": code.request_id }),
+            )
+            .await?;
+        self.lock().fetched.insert(code.site_did.clone());
+        self.deliver(doc);
+        Ok(())
+    }
+
+    /// Push the grant of an approved one-scan request to its site. Nothing for any other request.
+    pub async fn push_grant(&self, index: usize) -> Result<(), String> {
+        let (site, thread, payload) = {
+            let mut s = self.lock();
+            let Some((thread, hold)) = s.holds.get(index) else {
+                return Err("no such request".into());
+            };
+            if !hold.pushed || hold.state != HoldState::Approved {
+                return Ok(());
+            }
+            let (site, thread) = (hold.issuer.clone(), thread.clone());
+            let payload = self.issue(&mut s, index);
+            (site, thread, payload)
+        };
+        let response = self
+            .signed(&format!("{REQUEST}#response"), &site, &thread, payload)
+            .await?;
+        let push_thread = format!("urn:uuid:{}", uuid::Uuid::new_v4());
+        let doc = self
+            .signed(ISSUED, &site, &push_thread, json!({ "response": response }))
+            .await?;
+        self.deliver(doc);
+        Ok(())
+    }
+
+    /// A one-way document from a client or a site: the request a site hands over, or an acknowledgement.
+    pub fn receive(&self, doc: &Value) {
+        if doc["type"].as_str() != Some(&format!("{FETCH_REQUEST}#response")) {
+            return self.receive_ack(doc);
+        }
+        let request = &doc["payload"]["request"];
+        let (Some(site), Some(thread)) = (request["issuer"].as_str(), request["threadId"].as_str()) else {
+            return;
+        };
+        let now = self.now_ms();
+        let mut s = self.lock();
+        if !s.fetched.contains(site) || s.holds.iter().any(|(t, _)| t == thread) {
+            return;
+        }
+        s.holds.push((
+            thread.to_owned(),
+            Hold {
+                issuer: site.to_owned(),
+                canonical: request["payload"].to_string(),
+                held_ms: now,
+                state: HoldState::Pending,
+                payload: request["payload"].clone(),
+                grant: None,
+                keep: false,
+                pushed: true,
+            },
+        ));
     }
 
     /// A one-way document from the client: an acknowledgement.
@@ -621,6 +741,7 @@ impl FakeVta {
                         payload: doc["payload"].clone(),
                         grant: None,
                         keep: false,
+                        pushed: false,
                     },
                 ));
                 drop(s);
@@ -653,23 +774,33 @@ impl FakeVta {
                 self.refuse(doc, "permissionDenied", Some(json!({ "reason": "denied" })))
             }
             HoldState::Approved => {
-                let asked = s.holds[idx].1.payload["access"].as_array().cloned().unwrap_or_default();
-                let flat = |key: &str| -> Vec<String> {
-                    asked
-                        .iter()
-                        .flat_map(|a| a[key].as_array().cloned().unwrap_or_default())
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                };
-                let purposes: Vec<String> = asked
-                    .iter()
-                    .flat_map(|a| a["purposes"].as_array().cloned().unwrap_or_default())
-                    .filter_map(|x| x["code"].as_str().map(str::to_owned))
-                    .collect();
-                let token = new_token();
-                let expires = now + TOKEN_MS;
-                let persistent = s.holds[idx].1.keep;
-                let grant = Grant {
+                let payload = self.issue(&mut s, idx);
+                drop(s);
+                self.reply(doc, payload)
+            }
+        }
+    }
+
+    /// Make the grant of an approved request: the response payload that carries it and its token.
+    fn issue(&self, s: &mut Inner, idx: usize) -> Value {
+        let now = self.now_ms();
+        let asked = s.holds[idx].1.payload["access"].as_array().cloned().unwrap_or_default();
+        let flat = |key: &str| -> Vec<String> {
+            asked
+                .iter()
+                .flat_map(|a| a[key].as_array().cloned().unwrap_or_default())
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        };
+        let purposes: Vec<String> = asked
+            .iter()
+            .flat_map(|a| a["purposes"].as_array().cloned().unwrap_or_default())
+            .filter_map(|x| x["code"].as_str().map(str::to_owned))
+            .collect();
+        let token = new_token();
+        let expires = now + TOKEN_MS;
+        let persistent = s.holds[idx].1.keep;
+        let grant = Grant {
                     id: format!("urn:uuid:{}", uuid::Uuid::new_v4()),
                     client: s.holds[idx].1.issuer.clone(),
                     digests: HashMap::from([(hex::encode(Sha256::digest(token.as_bytes())), expires)]),
@@ -688,19 +819,13 @@ impl FakeVta {
                     directives: Vec::new(),
                     persistent,
                 };
-                let object = self.grant_object(&grant);
-                s.tokens.push(token.clone());
-                s.grants.push(grant);
-                let gi = s.grants.len() - 1;
-                s.holds[idx].1.state = HoldState::Granted;
-                s.holds[idx].1.grant = Some(gi);
-                drop(s);
-                self.reply(
-                    doc,
-                    json!({ "accessToken": token, "tokenExpiresAt": format_rfc3339(expires / 1000), "grant": object }),
-                )
-            }
-        }
+        let object = self.grant_object(&grant);
+        s.tokens.push(token.clone());
+        s.grants.push(grant);
+        let gi = s.grants.len() - 1;
+        s.holds[idx].1.state = HoldState::Granted;
+        s.holds[idx].1.grant = Some(gi);
+        json!({ "accessToken": token, "tokenExpiresAt": format_rfc3339(expires / 1000), "grant": object })
     }
 }
 

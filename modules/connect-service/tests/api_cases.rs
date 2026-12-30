@@ -62,16 +62,24 @@ fn run(case: &Value) -> Result<(), String> {
         if let Some(p) = s["provider"].as_str() {
             match p {
                 "decide" => {
-                    let id = id_of(s, &vars).map_err(here)?;
-                    rig.control(
-                        "decide",
-                        &json!({ "index": index_of(&api, &id), "decision": s["decision"] }),
-                    );
+                    // A scan's request is named by its place: no `requestAccess` gave it an id.
+                    let index = match s["index"].as_u64() {
+                        Some(i) => i,
+                        None => index_of(&api, &id_of(s, &vars).map_err(here)?) as u64,
+                    };
+                    rig.control("decide", &json!({ "index": index, "decision": s["decision"] }));
                 }
                 "revoke" | "revokeQuietly" => {
-                    let id = id_of(s, &vars).map_err(here)?;
+                    let index = match s["index"].as_u64() {
+                        Some(i) => i,
+                        None => index_of(&api, &id_of(s, &vars).map_err(here)?) as u64,
+                    };
                     let wait = p == "revoke" && s["wait"] != json!(false);
-                    rig.control("revoke", &json!({ "index": index_of(&api, &id), "wait": wait }));
+                    rig.control("revoke", &json!({ "index": index, "wait": wait }));
+                }
+                "answer" | "fetch" => {
+                    let link = resolve(&s["link"], &vars).map_err(here)?;
+                    drop(rig.control(p, &json!({ "link": link, "lie": s["lie"] })));
                 }
                 "advance" => drop(rig.control("advance", &json!({ "seconds": s["seconds"] }))),
                 "failNext" => drop(rig.control("failNext", &json!({ "code": s["code"] }))),

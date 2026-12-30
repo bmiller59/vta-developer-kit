@@ -18,6 +18,7 @@ use vta_kit_interface::{
 
 pub const SECRET: &str = "test-secret-0123456789-abcdefghij";
 pub const APP: &str = "Test site";
+pub const SCAN_MEDIATOR: &str = "did:web:mediator.example.org";
 
 pub fn spec_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec")
@@ -56,6 +57,8 @@ pub struct Rig {
     pub secret: String,
     pub hold_seconds: u64,
     starts: Mutex<u32>,
+    /// Whether the service is given a mediator for scans.
+    pub scans: std::sync::atomic::AtomicBool,
 }
 
 fn first_line(child: &mut Child) -> String {
@@ -100,6 +103,7 @@ impl Rig {
             secret: SECRET.to_owned(),
             hold_seconds,
             starts: Mutex::new(0),
+            scans: std::sync::atomic::AtomicBool::new(true),
         });
         rig.start();
         rig
@@ -116,7 +120,13 @@ impl Rig {
             *s
         };
         let log = self.dir.path().join(format!("service-{n}.log"));
+        let mediator = if self.scans.load(std::sync::atomic::Ordering::SeqCst) {
+            vec!["--scan-mediator", SCAN_MEDIATOR]
+        } else {
+            Vec::new()
+        };
         let child = Command::new(env!("CARGO_BIN_EXE_vta-kit-connect"))
+            .args(mediator)
             .args([
                 "--app-name",
                 APP,

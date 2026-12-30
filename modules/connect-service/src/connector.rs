@@ -20,8 +20,15 @@ use vta_kit_interface::{AccessRequest, ErrorCode, GrantType, HcpError, Reason};
 use crate::clock::Clock;
 use crate::time::parse_rfc3339;
 
-/// Gives the wire for a VTA, in place of connecting to it (the test build's fake VTA).
-pub type WireFactory = Arc<dyn Fn(&str) -> Option<Arc<dyn HcpWire>> + Send + Sync>;
+mod scan;
+#[cfg(feature = "fake-vta")]
+pub(crate) use scan::Inbox;
+pub use scan::ScanSettings;
+pub(crate) use scan::mediator_is_allowed;
+
+/// Gives the wire of a client (by its VTA and its own DID; the VTA is empty for a scan's site, which knows none yet),
+/// in place of connecting (the test build's fake VTA).
+pub type WireFactory = Arc<dyn Fn(&str, &str) -> Option<Arc<dyn HcpWire>> + Send + Sync>;
 
 const AUTHORIZATION_TYPE: &str = "https://hcp.example/spec/authorization/context-access";
 const ENTRY_SCHEMA: &str = "https://hcp.example/spec/entry/2.0";
@@ -66,6 +73,9 @@ impl Ended {
 /// What the service itself knows of one connection, beside what the library holds.
 struct Meta {
     vta: String,
+    /// Which client holds the connection: the VTA's DID, or `scan:<id>` for one made by a scan, which has an identity
+    /// of its own.
+    key: String,
     /// The caller's name for the connection. After a restart it is the configured application name: the library keeps
     /// no label with a grant.
     label: String,
@@ -171,6 +181,8 @@ pub struct Connector {
     clients: tokio::sync::Mutex<HashMap<String, Arc<HcpClient>>>,
     metas: Mutex<HashMap<String, Meta>>,
     events: Arc<EventLog>,
+    scan_settings: Option<ScanSettings>,
+    scans: Mutex<HashMap<String, Arc<scan::Scan>>>,
 }
 
 /// A client over a wire given to it (`with_wire`) does not read what the VTA pushes: its host does. Real clients start
@@ -337,6 +349,8 @@ impl Connector {
             clients: tokio::sync::Mutex::default(),
             metas: Mutex::default(),
             events: Arc::default(),
+            scan_settings: None,
+            scans: Mutex::default(),
         })
     }
 
@@ -410,16 +424,13 @@ impl Connector {
         Ok(minted)
     }
 
-    async fn client_for(&self, vta: &str) -> Result<Arc<HcpClient>, HcpError> {
-        let mut map = self.clients.lock().await;
-        if let Some(c) = map.get(vta) {
-            return Ok(c.clone());
-        }
-        let config = HcpConfig::new(self.identity(vta)?, vta)
-            .with_observer(Arc::new(Sink(self.events.clone())))
-            .with_grant_store(GrantStore::new(self.records.clone(), vta));
+    /// A client over `config`, connected on first use (in the test build, over the fake VTA's wire).
+    fn new_client(&self, config: HcpConfig) -> Result<Arc<HcpClient>, HcpError> {
         #[cfg(feature = "fake-vta")]
-        let wire = self.wires.as_ref().and_then(|f| f(vta));
+        let wire = self
+            .wires
+            .as_ref()
+            .and_then(|f| f(&config.vta_did, config.client.did()));
         #[cfg(feature = "fake-vta")]
         let wire_for_pump = wire.clone();
         #[cfg(feature = "fake-vta")]
@@ -434,6 +445,25 @@ impl Connector {
         if let Some(w) = wire_for_pump {
             pump_inbound(&client, w);
         }
+        Ok(client)
+    }
+
+    /// The client of the connections under `key`: a VTA's DID, or `scan:<id>`.
+    async fn client_for(&self, key: &str) -> Result<Arc<HcpClient>, HcpError> {
+        let mut map = self.clients.lock().await;
+        if let Some(c) = map.get(key) {
+            return Ok(c.clone());
+        }
+        if let Some(scan) = key.strip_prefix("scan:") {
+            let client = self.new_client(self.scan_config(scan)?)?;
+            map.insert(key.to_owned(), client.clone());
+            return Ok(client);
+        }
+        let vta = key;
+        let config = HcpConfig::new(self.identity(vta)?, vta)
+            .with_observer(Arc::new(Sink(self.events.clone())))
+            .with_grant_store(GrantStore::new(self.records.clone(), vta));
+        let client = self.new_client(config)?;
         map.insert(vta.to_owned(), client.clone());
         drop(map);
         self.remember_vta(vta);
@@ -447,31 +477,38 @@ impl Connector {
             let Ok(client) = self.client_for(&vta).await else {
                 continue;
             };
-            // What the kept records say of each grant's end, read before the library asks the VTA about them: a token the
-            // VTA then refuses after that end ran out; it was not revoked.
-            let ends: HashMap<String, u64> = GrantStore::new(self.records.clone(), vta.as_str())
-                .load_all()
-                .into_iter()
-                .filter_map(|(h, r)| {
-                    r.ok()
-                        .and_then(|r| end_of_grant(&r.grant, &r.token_expires_at, r.persistent).map(|e| (h, e)))
-                })
-                .collect();
-            if client.restore_grants().await.is_err() {
-                tracing::warn!("some kept grants could not be checked yet; they are checked on first use");
-            }
-            for status in client.grants().await {
-                let mut metas = self.metas.lock().unwrap_or_else(|e| e.into_inner());
-                let handle = status.handle().to_owned();
-                metas.entry(handle.clone()).or_insert_with(|| Meta {
-                    vta: vta.clone(),
-                    label: self.app_name.clone(),
-                    requested_ms: self.clock.now_ms(),
-                    end_ms: ends.get(&handle).copied(),
-                    ended: None,
-                    seen_directives: HashSet::new(),
-                });
-            }
+            self.take_back(&vta, &vta, &client, self.records.clone()).await;
+        }
+        self.restore_scans().await;
+    }
+
+    /// Restore `client`'s kept grants from `records` and list them as connections.
+    async fn take_back(&self, key: &str, vta: &str, client: &Arc<HcpClient>, records: Arc<RecordStore>) {
+        // What the kept records say of each grant's end, read before the library asks the VTA about them: a token the
+        // VTA then refuses after that end ran out; it was not revoked.
+        let ends: HashMap<String, u64> = GrantStore::new(records, vta)
+            .load_all()
+            .into_iter()
+            .filter_map(|(h, r)| {
+                r.ok()
+                    .and_then(|r| end_of_grant(&r.grant, &r.token_expires_at, r.persistent).map(|e| (h, e)))
+            })
+            .collect();
+        if client.restore_grants().await.is_err() {
+            tracing::warn!("some kept grants could not be checked yet; they are checked on first use");
+        }
+        for status in client.grants().await {
+            let mut metas = self.metas.lock().unwrap_or_else(|e| e.into_inner());
+            let handle = status.handle().to_owned();
+            metas.entry(handle.clone()).or_insert_with(|| Meta {
+                vta: vta.to_owned(),
+                key: key.to_owned(),
+                label: self.app_name.clone(),
+                requested_ms: self.clock.now_ms(),
+                end_ms: ends.get(&handle).copied(),
+                ended: None,
+                seen_directives: HashSet::new(),
+            });
         }
     }
 
@@ -487,16 +524,18 @@ impl Connector {
         for h in handles {
             let _ = self.describe(&h).await;
         }
+        self.sweep_scans().await;
     }
 
     // ── What a connection is ────────────────────────────────────────────────
 
-    fn meta_vta(&self, id: &str) -> Option<String> {
+    /// The VTA and client key of a connection.
+    fn meta_of(&self, id: &str) -> Option<(String, String)> {
         self.metas
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
-            .map(|m| m.vta.clone())
+            .map(|m| (m.vta.clone(), m.key.clone()))
     }
 
     fn set_ended(&self, id: &str, how: Ended) {
@@ -512,10 +551,10 @@ impl Connector {
 
     /// The connection as the interface shows it, with the library's `GrantInfo` when it is granted.
     async fn state_of(&self, id: &str) -> Result<(Value, Option<GrantInfo>), HcpError> {
-        let vta = self
-            .meta_vta(id)
+        let (vta, key) = self
+            .meta_of(id)
             .ok_or_else(|| HcpError::not_connected(Reason::UnknownConnection))?;
-        let client = self.client_for(&vta).await?;
+        let client = self.client_for(&key).await?;
         let status = client
             .status(id)
             .await
@@ -617,8 +656,8 @@ impl Connector {
             return Err(HcpError::not_connected(Reason::Unconfirmed));
         }
         let info = info.ok_or_else(unavailable)?;
-        let vta = self.meta_vta(id).ok_or_else(unavailable)?;
-        Ok((self.client_for(&vta).await?, info))
+        let (_, key) = self.meta_of(id).ok_or_else(unavailable)?;
+        Ok((self.client_for(&key).await?, info))
     }
 
     fn ended_error(&self, view: &Value) -> HcpError {
@@ -674,7 +713,7 @@ impl Connector {
     // ── The operations ──────────────────────────────────────────────────────
 
     /// One operation of the interface by its name, on a JSON body. Returns the JSON result.
-    pub async fn call(&self, op: &str, body: &Value) -> Result<Value, HcpError> {
+    pub async fn call(self: &Arc<Self>, op: &str, body: &Value) -> Result<Value, HcpError> {
         if !body.is_object() {
             return Err(malformed());
         }
@@ -692,6 +731,10 @@ impl Connector {
             "reportSharing" => self.report_sharing(body).await,
             "confirm" => self.confirm(body).await,
             "connections" => self.connections().await,
+            "startConnectScan" => self.start_connect_scan(body).await,
+            "startOpenOffer" => self.start_open_offer(body).await,
+            "waitForScan" => self.wait_for_scan(body).await,
+            "cancelScan" => self.cancel_scan(body).await,
             _ => Err(HcpError::new(ErrorCode::NotSupported)),
         }
     }
@@ -700,24 +743,7 @@ impl Connector {
     /// grant to keep, as in the TypeScript client.
     async fn request_access(&self, body: &Value, persistent: bool) -> Result<Value, HcpError> {
         let request: AccessRequest = parse(body)?;
-        if request.target.vta.is_empty()
-            || request.label.trim().is_empty()
-            || request.categories.is_empty()
-            || request.purposes.is_empty()
-            || request.actions.is_empty()
-            || request.categories.iter().chain(&request.purposes).any(String::is_empty)
-            // A description for a code that is not asked for is a mistake the person would never see.
-            || request
-                .purpose_descriptions
-                .iter()
-                .any(|(code, text)| !request.purposes.contains(code) || text.is_empty())
-            || request
-                .requesting_party
-                .as_ref()
-                .is_some_and(|p| p.id.is_empty() || p.name.as_deref() == Some(""))
-        {
-            return Err(malformed());
-        }
+        check_access(&request)?;
         match (persistent, request.grant_type) {
             (false, Some(GrantType::Persistent)) => return Err(HcpError::new(ErrorCode::NotSupported)),
             // Asking to keep a grant and naming another kind contradicts the call.
@@ -738,6 +764,7 @@ impl Connector {
             id.clone(),
             Meta {
                 vta: request.target.vta.clone(),
+                key: request.target.vta.clone(),
                 label: request.label.clone(),
                 end_ms: None,
                 requested_ms,
@@ -756,10 +783,10 @@ impl Connector {
             .and_then(Value::as_u64)
             .unwrap_or(30)
             .min(120);
-        let vta = self
-            .meta_vta(id)
+        let (_, key) = self
+            .meta_of(id)
             .ok_or_else(|| HcpError::not_connected(Reason::UnknownConnection))?;
-        let client = self.client_for(&vta).await?;
+        let client = self.client_for(&key).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
         loop {
             let view = self.describe(id).await?;
@@ -959,8 +986,8 @@ impl Connector {
             }
             _ => {}
         }
-        let vta = self.meta_vta(id).ok_or_else(unavailable)?;
-        let client = self.client_for(&vta).await?;
+        let (_, key) = self.meta_of(id).ok_or_else(unavailable)?;
+        let client = self.client_for(&key).await?;
         match client.relinquish(id).await {
             Ok(_) => self.set_ended(id, Ended::Relinquished),
             Err(e) => {
@@ -982,8 +1009,8 @@ impl Connector {
             Some("ended") => return Err(self.ended_error(&view)),
             _ => {}
         }
-        let vta = self.meta_vta(id).ok_or_else(unavailable)?;
-        self.client_for(&vta)
+        let (_, key) = self.meta_of(id).ok_or_else(unavailable)?;
+        self.client_for(&key)
             .await?
             .confirm_grant(id)
             .await
@@ -1011,10 +1038,34 @@ impl Connector {
 
     /// Stop every client: close the sessions and the listeners. A kept grant stays kept.
     pub async fn shutdown(&self) {
+        self.stop_scans().await;
         for c in self.clients.lock().await.values() {
             c.shutdown().await;
         }
     }
+}
+
+/// Whether what the application asks is complete and says nothing the person would never see.
+fn check_access(request: &AccessRequest) -> Result<(), HcpError> {
+    if request.target.vta.is_empty()
+        || request.label.trim().is_empty()
+        || request.categories.is_empty()
+        || request.purposes.is_empty()
+        || request.actions.is_empty()
+        || request.categories.iter().chain(&request.purposes).any(String::is_empty)
+        // A description for a code that is not asked for is a mistake the person would never see.
+        || request
+            .purpose_descriptions
+            .iter()
+            .any(|(code, text)| !request.purposes.contains(code) || text.is_empty())
+        || request
+            .requesting_party
+            .as_ref()
+            .is_some_and(|p| p.id.is_empty() || p.name.as_deref() == Some(""))
+    {
+        return Err(malformed());
+    }
+    Ok(())
 }
 
 /// The `hcp/grants/request` payload for what the application asks.

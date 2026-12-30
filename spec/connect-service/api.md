@@ -43,6 +43,10 @@ The body is the interface's input with the connection named in `connection` (the
 | `reportSharing` | `connection`, `entryRef`, `recipient`, `purpose` | `{}` |
 | `confirm` | `connection` | `ConnectionInfo` |
 | `connections` | `{}` | `{"connections": [ConnectionInfo]}` |
+| `startConnectScan` | `label`, `categories`, `purposes`, `actions`, `lifetimeSeconds?` (1 to 600, default 600) | `Scan` |
+| `startOpenOffer` | as `startConnectScan` | `Scan` |
+| `waitForScan` | `scan`, `timeoutSeconds?` (default 30, at most 120) | `Scan` |
+| `cancelScan` | `scan` | `Scan` |
 | `discover` | `{}` | what the service is, its operations, and `proofStopsAt: "service"` (note section 3.1, rule 6) |
 | `onEvent` | `after?`, `waitSeconds?` (at most 30) | `{"events": [Event], "cursor": n}` |
 
@@ -78,9 +82,38 @@ it is served from, the service asks the VTA about it (`read-own`), so a revocati
 connection. A request still undecided when the service stopped is not kept: the application asks again. A grant past its
 end reads as `expired`.
 
+## Connecting from a code
+
+For an application that does not know the person's VTA. The two starting operations take **no `target`** (one is
+`malformed-request`); the VTA is the one that answers. They are offered only by a service started with
+`--scan-mediator <DID>`, its own mediator, where the code's `did:peer` is reached; without it they are `not-supported`, and
+`discover` lists neither them nor `scans`. A scan asks for a temporary grant only (`grantType: "persistent"` is
+`not-supported`). Each scan has its own client identity and sealed grant store.
+
+A `Scan` is `{"scan", "kind", "link", "expiresAt", "state", "vta"?, "connection"?, "number"?, "grant"?, "endedReason"?}`.
+The application shows `link` as a QR code or a link. `expiresAt` is in seconds since the epoch.
+
+**The connect scan** (`startConnectScan`, `kind: "connect"`). `state`: `waiting`, `answered`, `expired`, `cancelled`.
+The VTA answers with its identity (`hcp/grants/vta-answer/0.1`, signed by it; the library checks it, and ignores what it
+cannot prove), and the service sends the grant request to that VTA. An `answered` scan has `vta`, `connection` (an ordinary
+pending connection: `waitForGrant` it) and `number`, the four-digit match number of the links specification, to show to a
+person whose wallet asks for it. A "no" reads `declined`, whether the person declined or typed a wrong number: the library
+carries only the VTA's refusal code. **No published VTA sends the signed answer yet** (`docs/KNOWN-LIMITS.md`).
+
+**The open one scan** (`startOpenOffer`, `kind: "open"`). `state`: `unfetched`, `bound`, `expired`, `cancelled`. The VTA
+fetches the request from the code, the person approves once, and the VTA pushes the grant. A `bound` scan has `vta` and
+`grant`: `offered` (not approved yet), `granted` (with `connection`) or `ended` (with `endedReason`: `no-push`, `expired`,
+`declined` or `revoked`). A VTA that pushes nothing for a "no" leaves the grant `offered` until the service ends it as
+`expired`, `--hold-seconds` plus 60 seconds after the fetch.
+
+Call `waitForScan` again while the state is `waiting` or `unfetched`, or `bound` with the grant `offered`. The connection
+that comes of a scan is **unconfirmed**, like every other: reads are for display only and writes are refused until
+`confirm`. `relinquish` ends it. `cancelScan` withdraws a code that nobody has used; it changes nothing once a request is
+being sent or a connection made. At most 8 codes are open at once (`subject-unavailable` beyond that). A code not yet used
+does not survive a restart of the service; a granted connection does.
+
 ## What is not here
 
-- A connection by a code shown (the connect scan, one scan) is not offered: the target is a VTA the application names.
-  Wrong numbers (`denied` after a number) therefore cannot arise.
+- A wrong match number is not told apart from a "no" (`declined`): the Rust library does not carry the VTA's reason.
 - `rate-limited`'s `retryAfter` is not reported: the Rust library does not carry the VTA's value through its error
   (`docs/assumptions.md`, S13-6).

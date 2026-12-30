@@ -123,14 +123,39 @@ async fn operation(State(app): State<App>, Path(op): Path<String>, headers: Head
     }
 }
 
+fn operations(app: &App) -> Vec<&'static str> {
+    let mut ops = vec![
+        "requestAccess",
+        "requestAccessPersistent",
+        "waitForGrant",
+        "query",
+        "getEntry",
+        "createEntry",
+        "reviseEntry",
+        "withdrawEntry",
+        "readGrant",
+        "relinquish",
+        "reportSharing",
+        "confirm",
+        "connections",
+        "onEvent",
+        "discover",
+    ];
+    // Offered only when the service has a mediator of its own to be reached at.
+    if app.connector.scans_offered() {
+        ops.extend(["startConnectScan", "startOpenOffer", "waitForScan", "cancelScan"]);
+    }
+    ops
+}
+
 /// What the service says of itself (design note section 3.1, rule 6): what it is and where end-to-end proof stops.
 fn discovery(app: &App) -> Value {
     json!({
         "service": "vta-kit-connect",
         "apiVersion": "0.1",
         "application": app.connector.app_name(),
-        "operations": ["requestAccess", "requestAccessPersistent", "waitForGrant", "query", "getEntry", "createEntry", "reviseEntry", "withdrawEntry",
-                       "readGrant", "relinquish", "reportSharing", "confirm", "connections", "onEvent", "discover"],
+        "operations": operations(app),
+        "scans": if app.connector.scans_offered() { json!(["connect", "open"]) } else { json!([]) },
         "module": true,
         "proofStopsAt": "service",
         "proof": "This service verifies what the person's VTA signs and tells the application what it concluded. The \

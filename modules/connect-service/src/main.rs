@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use vta_kit_connect_service::clock::SystemClock;
 use vta_kit_connect_service::config::{ServiceConfig, seal_key};
-use vta_kit_connect_service::{Connector, serve};
+use vta_kit_connect_service::{Connector, ScanSettings, serve};
 
 const USAGE: &str = "usage: vta-kit-connect --app-name NAME --state-dir DIR [--listen 127.0.0.1:7878] \
-[--secret-file FILE | env VTA_KIT_CONNECT_SECRET] [--hold-seconds 300]";
+[--secret-file FILE | env VTA_KIT_CONNECT_SECRET] [--hold-seconds 300] [--scan-mediator DID]";
 
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -49,8 +49,10 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(h) = arg(args, "--hold-seconds") {
         config.hold_seconds = h.parse()?;
     }
+    config.scan_mediator = arg(args, "--scan-mediator");
     config.validate()?;
-    let records = Connector::records(state_dir.clone(), seal_key(&state_dir)?);
+    let seal = seal_key(&state_dir)?;
+    let records = Connector::records(state_dir.clone(), seal);
 
     #[cfg(feature = "fake-vta")]
     let (clock, wires): (Arc<dyn vta_kit_connect_service::clock::Clock>, _) = match arg(args, "--fake-vta") {
@@ -63,7 +65,12 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(feature = "fake-vta"))]
     let clock: Arc<dyn vta_kit_connect_service::clock::Clock> = Arc::new(SystemClock);
 
-    let connector = Connector::new(config.app_name.clone(), config.hold_seconds, clock, records);
+    let connector =
+        Connector::new(config.app_name.clone(), config.hold_seconds, clock, records).with_scans(ScanSettings {
+            mediator: config.scan_mediator.clone(),
+            dir: state_dir.join("scans"),
+            seal,
+        });
     #[cfg(feature = "fake-vta")]
     let connector = match wires {
         Some(w) => connector.with_wires(w),

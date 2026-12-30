@@ -150,6 +150,40 @@ class ConnectClient:
     def connections(self) -> "list[dict]":
         return self.call("connections")["connections"]
 
+    # ── Connecting from a code ──────────────────────────────────────────────
+    #
+    # For a visitor whose VTA the application does not know. Each returns a scan with a `link` to show as a QR code or
+    # a link; follow it with `wait_for_scan`. A temporary connection only, and unconfirmed like any other.
+
+    def start_connect_scan(self, label: str, categories: Iterable[str], purposes: Iterable[str],
+                           actions: Iterable[str] = ("read",), lifetime_seconds: Optional[int] = None) -> dict:
+        """The connect scan: the visitor's VTA answers with its identity, and the request is then sent to it. The
+        answered scan has a `connection` (use `wait_for_grant`) and a `number` to show."""
+        return self._scan("startConnectScan", label, categories, purposes, actions, lifetime_seconds)
+
+    def start_open_offer(self, label: str, categories: Iterable[str], purposes: Iterable[str],
+                         actions: Iterable[str] = ("read",), lifetime_seconds: Optional[int] = None) -> dict:
+        """The open one scan: the visitor's VTA fetches the request from the code, they approve once, and the grant
+        is pushed. The scan has a `connection` once its `grant` is `granted`."""
+        return self._scan("startOpenOffer", label, categories, purposes, actions, lifetime_seconds)
+
+    def _scan(self, op: str, label: str, categories: Iterable[str], purposes: Iterable[str],
+              actions: Iterable[str], lifetime_seconds: Optional[int]) -> dict:
+        body: dict = {"label": label, "categories": list(categories), "purposes": list(purposes),
+                      "actions": list(actions)}
+        if lifetime_seconds is not None:
+            body["lifetimeSeconds"] = lifetime_seconds
+        return self.call(op, body)
+
+    def wait_for_scan(self, scan: str, timeout_seconds: int = 30) -> dict:
+        """Wait while the code is open. The scan's `state` (and `grant`) say where it is: call again while it is
+        `waiting`, `unfetched`, or `bound` with the grant still `offered`."""
+        return self.call("waitForScan", {"scan": scan, "timeoutSeconds": timeout_seconds})
+
+    def cancel_scan(self, scan: str) -> dict:
+        """Withdraw a code nobody has used. A connection already made is ended with `relinquish`."""
+        return self.call("cancelScan", {"scan": scan})
+
     # ── Events ──────────────────────────────────────────────────────────────
 
     def subscribe(self) -> int:

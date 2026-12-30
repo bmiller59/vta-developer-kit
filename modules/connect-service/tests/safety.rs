@@ -207,3 +207,50 @@ fn control_the_search_finds_a_token_where_one_is_put() {
     assert!(format!("body {t}").contains(t));
     assert!(!rig.logs().contains(t));
 }
+
+#[test]
+fn a_service_with_no_scan_mediator_offers_no_scan() {
+    let rig = Rig::new();
+    rig.scans.store(false, std::sync::atomic::Ordering::SeqCst);
+    rig.restart();
+    let api = Api::new(&rig);
+    let found = api.post("discover", &json!({})).body;
+    assert_eq!(found["scans"], json!([]), "{found}");
+    for op in ["startConnectScan", "startOpenOffer"] {
+        let r = api.post(
+            op,
+            &json!({ "label": "x", "categories": ["travel_preferences"],
+                     "purposes": ["https://purposes.example/travel-booking"], "actions": ["read"] }),
+        );
+        assert_eq!(r.body["error"]["code"], json!("not-supported"), "{op}: {}", r.body);
+    }
+}
+
+#[test]
+fn the_connect_scans_number_is_the_links_specifications_match_number() {
+    let rig = Rig::new();
+    let api = Api::new(&rig);
+    let scan = api
+        .post(
+            "startConnectScan",
+            &json!({ "label": "x", "categories": ["travel_preferences"],
+                     "purposes": ["https://purposes.example/travel-booking"], "actions": ["read"] }),
+        )
+        .body;
+    assert_eq!(scan.get("number"), None, "not shown before an answer: {scan}");
+    let link = scan["link"].as_str().expect("link");
+    let part = |name: &str| {
+        link.split(['#', '&', '?'])
+            .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {name} in {link}"))
+            .replace("%3A", ":")
+    };
+    rig.control("answer", &json!({ "link": link }));
+    let answered = api
+        .post("waitForScan", &json!({ "scan": scan["scan"], "timeoutSeconds": 20 }))
+        .body;
+    assert_eq!(answered["state"], json!("answered"), "{answered}");
+    let agent = part("_agent");
+    let expected = vta_kit_interface::links::match_number(&format!("urn:uuid:{}", part("_id")), &agent);
+    assert_eq!(answered["number"], json!(expected));
+}

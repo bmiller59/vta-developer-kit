@@ -119,11 +119,16 @@ class Engine:
     def provider(self, s):
         rig, p = self.rig, s["provider"]
         if p == "decide":
-            rig.control("decide", {"index": self.index(s["on"]), "decision": s["decision"]})
+            # A scan's request is named by its place: no `requestAccess` gave it an id.
+            index = s["index"] if "index" in s else self.index(s["on"])
+            rig.control("decide", {"index": index, "decision": s["decision"]})
         elif p in ("revoke", "revokeQuietly"):
-            rig.control("revoke", {"index": self.index(s["on"]), "wait": p == "revoke" and s.get("wait", True)})
+            index = s["index"] if "index" in s else self.index(s["on"])
+            rig.control("revoke", {"index": index, "wait": p == "revoke" and s.get("wait", True)})
             if rig.service is not None:
                 self.drain()
+        elif p in ("answer", "fetch"):
+            rig.control(p, {"link": resolve(s["link"], self.vars), "lie": s.get("lie")})
         elif p == "advance":
             rig.control("advance", {"seconds": s["seconds"]})
             if rig.service is not None:

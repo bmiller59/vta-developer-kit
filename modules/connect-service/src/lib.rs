@@ -18,4 +18,4 @@ pub mod time;
 
 pub use api::{ServerHandle, serve};
 pub use config::{ConfigError, ServiceConfig, check_listen};
-pub use connector::{Connector, WireFactory};
+pub use connector::{Connector, ScanSettings, WireFactory};

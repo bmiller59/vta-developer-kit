@@ -932,6 +932,1099 @@
      "provider": "assertNoToken"
     }
    ]
+  },
+  {
+   "id": "a-connect-scan-connects-without-naming-a-vta",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "state": "answered",
+       "vta": "$vta",
+       "kind": "connect"
+      }
+     }
+    },
+    {
+     "call": "waitForGrant",
+     "with": {
+      "connection": "$c.connection",
+      "timeoutSeconds": 1
+     },
+     "expect": {
+      "ok": {
+       "state": "pending"
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "approve"
+    },
+    {
+     "call": "waitForGrant",
+     "with": {
+      "connection": "$c.connection",
+      "timeoutSeconds": 10
+     },
+     "expect": {
+      "ok": {
+       "state": "granted",
+       "confirmed": false,
+       "vta": "$vta",
+       "label": "Trip planner"
+      }
+     }
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "ok": {
+       "displayOnly": true
+      }
+     }
+    },
+    {
+     "call": "createEntry",
+     "with": {
+      "connection": "$c.connection",
+      "category": "travel_preferences",
+      "value": "Window seat",
+      "purpose": "https://purposes.example/travel-booking",
+      "idempotencyKey": "k1"
+     },
+     "expect": {
+      "error": "not-connected",
+      "reason": "unconfirmed"
+     }
+    },
+    {
+     "provider": "assertRequests",
+     "count": 1
+    },
+    {
+     "call": "confirm",
+     "with": {
+      "connection": "$c.connection"
+     },
+     "expect": {
+      "ok": {
+       "confirmed": true
+      }
+     }
+    },
+    {
+     "call": "createEntry",
+     "with": {
+      "connection": "$c.connection",
+      "category": "travel_preferences",
+      "value": "Window seat",
+      "purpose": "https://purposes.example/travel-booking",
+      "idempotencyKey": "k1"
+     },
+     "expect": {
+      "ok": {
+       "version": 1
+      }
+     }
+    },
+    {
+     "service": "restart"
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "ok": {
+       "displayOnly": false
+      }
+     }
+    },
+    {
+     "provider": "revoke",
+     "index": 0
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "error": "revoked"
+     }
+    },
+    {
+     "provider": "assertNoToken"
+    }
+   ]
+  },
+  {
+   "id": "a-connect-scan-ignores-an-answer-it-cannot-prove",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link",
+     "lie": "requestId"
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link",
+     "lie": "issuer"
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link",
+     "lie": "proof"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "w",
+     "expect": {
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "provider": "assertRequests",
+     "count": 0
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "state": "answered",
+       "vta": "$vta"
+      }
+     }
+    },
+    {
+     "provider": "assertRequests",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "a-no-after-a-connect-scan-reads-as-declined",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "provider": "answer",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "state": "answered"
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "decline"
+    },
+    {
+     "call": "waitForGrant",
+     "with": {
+      "connection": "$c.connection",
+      "timeoutSeconds": 10
+     },
+     "expect": {
+      "error": "declined"
+     }
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "error": "declined"
+     }
+    }
+   ]
+  },
+  {
+   "id": "an-open-offer-connects-without-naming-a-vta",
+   "steps": [
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "provider": "fetch",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 4
+     },
+     "as": "b",
+     "expect": {
+      "ok": {
+       "state": "bound",
+       "grant": "offered",
+       "vta": "$vta",
+       "kind": "open"
+      }
+     }
+    },
+    {
+     "call": "connections",
+     "expect": {
+      "ok": {
+       "connections": []
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "approve"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "state": "bound",
+       "grant": "granted",
+       "vta": "$vta"
+      }
+     }
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "ok": {
+       "displayOnly": true
+      }
+     }
+    },
+    {
+     "call": "createEntry",
+     "with": {
+      "connection": "$c.connection",
+      "category": "travel_preferences",
+      "value": "Window seat",
+      "purpose": "https://purposes.example/travel-booking",
+      "idempotencyKey": "k1"
+     },
+     "expect": {
+      "error": "not-connected",
+      "reason": "unconfirmed"
+     }
+    },
+    {
+     "call": "connections",
+     "expect": {
+      "ok": {
+       "connections": [
+        {
+         "state": "granted",
+         "confirmed": false,
+         "vta": "$vta"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "call": "confirm",
+     "with": {
+      "connection": "$c.connection"
+     },
+     "expect": {
+      "ok": {
+       "confirmed": true
+      }
+     }
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "ok": {
+       "displayOnly": false
+      }
+     }
+    },
+    {
+     "call": "createEntry",
+     "with": {
+      "connection": "$c.connection",
+      "category": "travel_preferences",
+      "value": "Window seat",
+      "purpose": "https://purposes.example/travel-booking",
+      "idempotencyKey": "k1"
+     },
+     "expect": {
+      "ok": {
+       "version": 1
+      }
+     }
+    },
+    {
+     "service": "restart"
+    },
+    {
+     "call": "connections",
+     "expect": {
+      "ok": {
+       "connections": [
+        {
+         "state": "granted",
+         "confirmed": true
+        }
+       ]
+      }
+     }
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "ok": {
+       "displayOnly": false
+      }
+     }
+    },
+    {
+     "provider": "revoke",
+     "index": 0
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "error": "revoked"
+     }
+    },
+    {
+     "provider": "assertNoToken"
+    }
+   ]
+  },
+  {
+   "id": "an-open-offer-is-told-of-a-revocation-while-it-runs",
+   "steps": [
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "provider": "fetch",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "b",
+     "expect": {
+      "ok": {
+       "state": "bound"
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "approve"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "grant": "granted"
+      }
+     }
+    },
+    {
+     "provider": "revoke",
+     "index": 0
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "error": "revoked"
+     }
+    }
+   ]
+  },
+  {
+   "id": "an-open-offers-revocation-while-the-service-was-down-ends-it",
+   "steps": [
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "provider": "fetch",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "b",
+     "expect": {
+      "ok": {
+       "state": "bound"
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "approve"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "c",
+     "expect": {
+      "ok": {
+       "grant": "granted"
+      }
+     }
+    },
+    {
+     "call": "confirm",
+     "with": {
+      "connection": "$c.connection"
+     },
+     "expect": {
+      "ok": {
+       "confirmed": true
+      }
+     }
+    },
+    {
+     "service": "stop"
+    },
+    {
+     "provider": "revokeQuietly",
+     "index": 0
+    },
+    {
+     "service": "start"
+    },
+    {
+     "call": "query",
+     "with": {
+      "connection": "$c.connection",
+      "purpose": "https://purposes.example/travel-booking"
+     },
+     "expect": {
+      "error": "revoked"
+     }
+    }
+   ]
+  },
+  {
+   "id": "a-declined-open-offer-pushes-nothing-and-ends-after-the-hold",
+   "steps": [
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "s",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "provider": "fetch",
+     "link": "$s.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "b",
+     "expect": {
+      "ok": {
+       "state": "bound"
+      }
+     }
+    },
+    {
+     "provider": "decide",
+     "index": 0,
+     "decision": "decline"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 2
+     },
+     "as": "b2",
+     "expect": {
+      "ok": {
+       "state": "bound",
+       "grant": "offered"
+      }
+     }
+    },
+    {
+     "provider": "advance",
+     "seconds": 361
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$s.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "e",
+     "expect": {
+      "ok": {
+       "state": "bound",
+       "grant": "ended",
+       "endedReason": "expired"
+      }
+     }
+    },
+    {
+     "call": "connections",
+     "expect": {
+      "ok": {
+       "connections": []
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "a-code-nobody-scans-expires",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ],
+      "lifetimeSeconds": 60
+     },
+     "as": "a",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ],
+      "lifetimeSeconds": 60
+     },
+     "as": "b",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "provider": "advance",
+     "seconds": 61
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$a.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "x",
+     "expect": {
+      "ok": {
+       "state": "expired"
+      }
+     }
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$b.scan",
+      "timeoutSeconds": 20
+     },
+     "as": "y",
+     "expect": {
+      "ok": {
+       "state": "expired"
+      }
+     }
+    },
+    {
+     "provider": "assertRequests",
+     "count": 0
+    }
+   ]
+  },
+  {
+   "id": "a-cancelled-code-takes-no-answer",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "a",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "waiting"
+      }
+     }
+    },
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "as": "b",
+     "expect": {
+      "status": 200,
+      "ok": {
+       "state": "unfetched"
+      }
+     }
+    },
+    {
+     "call": "cancelScan",
+     "with": {
+      "scan": "$a.scan"
+     },
+     "expect": {
+      "ok": {
+       "state": "cancelled"
+      }
+     }
+    },
+    {
+     "call": "cancelScan",
+     "with": {
+      "scan": "$b.scan"
+     },
+     "expect": {
+      "ok": {
+       "state": "cancelled"
+      }
+     }
+    },
+    {
+     "provider": "answer",
+     "link": "$a.link"
+    },
+    {
+     "provider": "fetch",
+     "link": "$b.link"
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$a.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "x",
+     "expect": {
+      "ok": {
+       "state": "cancelled"
+      }
+     }
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "$b.scan",
+      "timeoutSeconds": 3
+     },
+     "as": "y",
+     "expect": {
+      "ok": {
+       "state": "cancelled"
+      }
+     }
+    },
+    {
+     "provider": "assertRequests",
+     "count": 0
+    }
+   ]
+  },
+  {
+   "id": "a-scan-names-no-vta-and-asks-temporary-only",
+   "steps": [
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ],
+      "target": {
+       "vta": "$vta"
+      }
+     },
+     "expect": {
+      "error": "malformed-request"
+     }
+    },
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ],
+      "lifetimeSeconds": 601
+     },
+     "expect": {
+      "error": "malformed-request"
+     }
+    },
+    {
+     "call": "startOpenOffer",
+     "with": {
+      "label": "Trip planner",
+      "categories": [],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "expect": {
+      "error": "malformed-request"
+     }
+    },
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ],
+      "grantType": "persistent"
+     },
+     "expect": {
+      "error": "not-supported"
+     }
+    },
+    {
+     "call": "waitForScan",
+     "with": {
+      "scan": "scan-nope"
+     },
+     "expect": {
+      "error": "not-connected",
+      "reason": "unknown-connection"
+     }
+    },
+    {
+     "call": "startConnectScan",
+     "with": {
+      "label": "Trip planner",
+      "categories": [
+       "travel_preferences"
+      ],
+      "purposes": [
+       "https://purposes.example/travel-booking"
+      ],
+      "actions": [
+       "read",
+       "write"
+      ]
+     },
+     "auth": "wrong",
+     "expect": {
+      "status": 401,
+      "error": "unauthorized"
+     }
+    }
+   ]
   }
  ]
 }
